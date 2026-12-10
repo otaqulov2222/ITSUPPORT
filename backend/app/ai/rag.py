@@ -6,9 +6,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.models.knowledge import KnowledgeArticle
 
 
+_STOP_WORDS = {
+    "kompyuter", "kompyuterda", "dastur", "dasturda", "ishlamayapti", "ishlamayabdi",
+    "qolayabdi", "qolayapti", "kerak", "bilan", "uchun", "qilib", "nima", "qanday",
+    "bolsa", "ozidan", "ochib", "yordam", "bering", "iltimos", "menga", "bizda",
+    "xato", "muammo", "chiqayapti", "chiqayabdi", "chiqdi", "bo'ldi", "boldi",
+}
+
+
 def _tokens(text: str) -> set[str]:
     raw = "".join(ch.lower() if ch.isalnum() or ch.isspace() else " " for ch in text)
-    return {t for t in raw.split() if len(t) >= 3}
+    return {t for t in raw.split() if len(t) >= 3 and t not in _STOP_WORDS}
 
 
 async def retrieve_articles(db: AsyncSession, query: str, limit: int = 3) -> list[KnowledgeArticle]:
@@ -37,7 +45,6 @@ async def retrieve_articles(db: AsyncSession, query: str, limit: int = 3) -> lis
                     article.category,
                     article.problem,
                     article.symptoms,
-                    article.solution,
                     " ".join(article.related_software or []),
                 ],
             )
@@ -57,19 +64,12 @@ async def retrieve_articles(db: AsyncSession, query: str, limit: int = 3) -> lis
         if any(x in qlow for x in ("фискализ", "fiskallas", "fiskaliz", "фискального")):
             if "fiscal" in blob or "fiskal" in blob or "mcr3500" in blob:
                 score += 12
-        if score > 0:
+        if score >= 2:
             scored.append((score, article))
 
     scored.sort(key=lambda x: x[0], reverse=True)
     if scored:
         return [a for _, a in scored[:limit]]
-
-    # fallback: category keyword match via SQL
-    if tokens:
-        like_filters = [KnowledgeArticle.title.ilike(f"%{t}%") for t in tokens[:3]]
-        like_filters += [KnowledgeArticle.problem.ilike(f"%{t}%") for t in tokens[:3]]
-        result = await db.execute(stmt.where(or_(*like_filters)).limit(limit))
-        return list(result.scalars().all())
     return []
 
 

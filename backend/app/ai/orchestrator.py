@@ -12,15 +12,18 @@ from app.ai.diagnosis import Diagnosis, diagnose_problem
 from app.ai.prompts import (
     ANSWER_WITH_DIAGNOSIS,
     VISION_PROMPT,
+    VISION_VERBATIM_RULE,
     build_system_prompt,
     detect_reply_language,
 )
 from app.ai.providers.factory import get_stt, get_text_generator, get_vision_analyzer
 from app.ai.providers.groq_provider import GroqError
 from app.ai.rag import format_kb_context, retrieve_articles
+from app.ai.safety import apply_safety_filter
 from app.ai.visual_guides import (
     append_youtube,
     classify_problem,
+    is_print_queue_issue,
     match_guide,
     sanitize_plain_language,
 )
@@ -47,6 +50,24 @@ class AIReply:
     youtube_url: str | None = None
 
 
+CONTACT_FOOTER_UZ = (
+    "\n\nAgar muammo hal bo'lmasa, murojaat uchun:\n"
+    "✈️ Telegram: https://t.me/Abduraximovkozim\n"
+    "📞 Telefon: +998 94 645 49 53"
+)
+
+CONTACT_FOOTER_RU = (
+    "\n\nЕсли проблема не решилась, для обращения:\n"
+    "✈️ Telegram: https://t.me/Abduraximovkozim\n"
+    "📞 Телефон: +998 94 645 49 53"
+)
+
+
+def _ensure_contact_footer(text: str, lang: str = "uz") -> str:
+    clean = sanitize_plain_language(text, lang)
+    if "Abduraximovkozim" not in clean:
+        clean = clean.rstrip() + (CONTACT_FOOTER_RU if lang == "ru" else CONTACT_FOOTER_UZ)
+    return clean
 def _detect_confidence(text: str) -> str:
     upper = text.upper()
     if "VERIFIED" in upper or "TASDIQLANGAN" in upper or "ПОДТВЕРЖД" in upper:
@@ -182,7 +203,7 @@ def _freeze_reply(lang: str) -> str:
             "1. Нажмите «Закрыть программу».\n"
             "2. Закройте лишние окна на компьютере.\n"
             "3. Снова откройте F-Kassa / FOM.\n"
-            "4. Если снова зависнет: Ctrl+Shift+Esc → завершите программу → откройте снова.\n\n"
+            "4. Если снова зависнет: перезагрузите компьютер (Пуск → Выключение → Перезагрузка).\n\n"
             "Если появится другое окно ошибки — пришлите фото текста ошибки "
             "или напишите текст ошибки словами."
         )
@@ -192,7 +213,7 @@ def _freeze_reply(lang: str) -> str:
         "1. «Dasturni yopish» / «Закрыть программу» tugmasini bosing.\n"
         "2. Kompyuterdagi keraksiz ochiq oynalarni yoping.\n"
         "3. F-Kassa / FOM ni qayta oching.\n"
-        "4. Yana qotsa: Ctrl+Shift+Esc → dasturni to'xtating → qayta oching.\n\n"
+        "4. Yana qotsa: kompyuterni qayta yoqing (Boshlash → Quvvat → Qayta yuklash).\n\n"
         "Boshqa xato oynasi chiqsa — xato matnini aniq yozing yoki yaqinroq rasm yuboring."
     )
 
@@ -237,6 +258,57 @@ def _unclear_reply(lang: str) -> str:
     )
 
 
+def _read_text_block(text: str) -> str:
+    """Vision javobidagi «📋 Ekrandagi matn» blokini (keyingi qatorlar bilan) qaytaradi."""
+    lines = (text or "").splitlines()
+    for i, ln in enumerate(lines):
+        if not ln.strip().startswith("📋"):
+            continue
+        block = [ln.strip()]
+        for nxt in lines[i + 1 :]:
+            s = nxt.strip()
+            if not s or s.startswith(("🔍", "✅")):
+                break
+            block.append(s)
+        return " ".join(block)
+    return ""
+
+
+def _print_queue_reply(lang: str) -> str:
+    """XP-58 chop etish navbatini tozalash — aniq, tekshirilgan qadamlar."""
+    if lang == "ru":
+        return (
+            "Похоже, в очереди печати чекового принтера застряло задание, поэтому новый чек не печатается.\n\n"
+            "Очистка очереди:\n"
+            "1) Нажмите «Пуск» и откройте «Панель управления».\n"
+            "2) Нажмите «Просмотр устройств и принтеров».\n"
+            "3) Найдите в списке принтер XP-58.\n"
+            "4) Нажмите на XP-58 правой кнопкой мыши.\n"
+            "5) Выберите «Просмотр очереди печати».\n"
+            "6) В открывшемся окне нажмите меню «Принтер».\n"
+            "7) Нажмите «Очистить очередь печати» и подтвердите, если попросит.\n"
+            "8) Закройте окно очереди. В окне F-Kassa «Проблема с принтером» нажмите «OK» и повторите печать чека.\n\n"
+            "Важно: это очищает только очередь этого принтера. Компьютер и программу перезагружать не нужно.\n"
+            "Если чек всё равно не печатается — проверьте, включён ли принтер, подключён ли кабель и есть ли бумага. "
+            "Если не помогло, отправьте скриншот окна или напишите оператору."
+        )
+    return (
+        "Chek printerida chop etish navbatida qotib qolgan ish (zadacha) bo'lishi mumkin, shu sabab yangi chek chiqmayapti.\n\n"
+        "Navbatni tozalash:\n"
+        "1) «Пуск» (Boshlash) tugmasini bosib «Панель управления» (Boshqaruv paneli) ni oching.\n"
+        "2) «Просмотр устройств и принтеров» (Qurilma va printerlarni ko'rish) ni bosing.\n"
+        "3) Ro'yxatdan XP-58 printerni toping.\n"
+        "4) XP-58 ustiga sichqonchaning O'NG tugmasi bilan bosing.\n"
+        "5) «Просмотр очереди печати» (Chop etish navbatini ko'rish) ni tanlang.\n"
+        "6) Ochilgan oynaning yuqorisidagi «Принтер» menyusini bosing.\n"
+        "7) «Очистить очередь печати» (Chop etish navbatini tozalash) ni bosing. Tasdiqlash so'ralsa — «Да» (Ha) ni bosing.\n"
+        "8) Navbat bo'shagach oynani yoping. F-Kassa dagi «Проблема с принтером» oynasida «OK» ni bosing va chekni qayta chiqaring.\n\n"
+        "Muhim: bu faqat shu printerning navbatini tozalaydi. Kompyuterni qayta yoqish shart emas.\n"
+        "Chek baribir chiqmasa — printer yoqilganini, kabeli ulanganini va qog'ozi borligini tekshiring. "
+        "Yana muammo bo'lsa, oynaning ekran rasmini yuboring yoki operatorga yozing."
+    )
+
+
 def _smena_zreport_reply(lang: str) -> str:
     if lang == "ru":
         return (
@@ -274,7 +346,7 @@ def _attach_guide(
     # Guide faqat foydalanuvchi + skrinshot tahliliga qarab (AI matniga emas — u adashishi mumkin)
     matched = match_guide(user_text, lang=lang, extra_context=extra_context)
     if not matched:
-        reply.text = sanitize_plain_language(reply.text)
+        reply.text = sanitize_plain_language(reply.text, lang)
         return reply
     # Fiskal rasmlarni qotish holatida hech qachon yubormang
     kind = classify_problem(f"{user_text} {extra_context}")
@@ -284,7 +356,7 @@ def _attach_guide(
         GuideImage(path=p, caption=c) for p, c in zip(matched.image_paths, matched.captions)
     ]
     reply.youtube_url = matched.youtube_url
-    reply.text = sanitize_plain_language(reply.text)
+    reply.text = sanitize_plain_language(reply.text, lang)
     reply.text = append_youtube(reply.text, matched.youtube_url, lang)
     if reply.guide_images:
         if lang == "ru":
@@ -410,12 +482,13 @@ async def generate_support_reply(
 ) -> AIReply:
     lang = detect_reply_language(user_text)
 
-    if not image_bytes and _is_meta_capability_question(user_text):
+    # Printer navbati (zadacha qolib ketgan) — LLM ga bog'lanmasdan aniq, tekshirilgan qadamlar
+    if is_print_queue_issue(user_text):
         return AIReply(
-            text=_meta_short_reply(lang),
+            text=_ensure_contact_footer(_print_queue_reply(lang), lang),
             confidence="VERIFIED",
-            model="meta-short",
-            used_kb=False,
+            model="print-queue-direct",
+            used_kb=True,
             ask_screenshot=False,
         )
 
@@ -434,14 +507,14 @@ async def generate_support_reply(
                 if lang == "ru"
                 else "TIL: butun javob o'zbek lotin tilida, ortiqcha inglizcha jargonsiz."
             )
+            # Vision uchun to'liq tizim promptini (shablonlar bilan) yubormaymiz:
+            # ular modelni rasmda yo'q xato nomini «topishga» undaydi.
             combined_vision_prompt = (
-                f"{build_system_prompt()}\n\n"
+                f"{VISION_VERBATIM_RULE}\n\n"
                 f"{VISION_PROMPT}\n\n"
                 f"{lang_line}\n"
                 f"Xodim izohi: {user_text or '(izohsiz rasm)'}\n"
-                f"KB (mos bo'lsa):\n{kb[:800]}\n\n"
-                "Endi AYNAN shu rasmga qarab, yuqoridagi formatda (Ko'ringan holat, Sababi, Yechim) "
-                "qisqa, aniq, chuqur va professional javob bering."
+                f"KB (mos bo'lsa):\n{kb[:600]}\n"
             )
             vres = await vision.analyze_image(
                 image_bytes=image_bytes,
@@ -459,6 +532,17 @@ async def generate_support_reply(
                 latency_ms=vres.latency_ms,
             )
             text = (vres.description or "").strip()
+            if is_print_queue_issue(text):
+                # Skrinshotda F-Kassa «Проблема с принтером» / navbat belgisi bo'lsa
+                read_block = _read_text_block(text)
+                body = _print_queue_reply(lang)
+                return AIReply(
+                    text=_ensure_contact_footer(f"{read_block}\n\n{body}" if read_block else body, lang),
+                    confidence="VERIFIED",
+                    model=vres.model,
+                    used_kb=True,
+                    ask_screenshot=False,
+                )
             if vres.unclear or not text:
                 return AIReply(
                     text=_unclear_reply(lang),
@@ -468,13 +552,13 @@ async def generate_support_reply(
                     ask_screenshot=True,
                 )
             reply = AIReply(
-                text=sanitize_plain_language(text),
+                text=_ensure_contact_footer(apply_safety_filter(text, lang), lang),
                 confidence="VERIFIED",
                 model=vres.model,
                 used_kb=bool(articles),
                 ask_screenshot=False,
             )
-            return _attach_guide(reply, user_text, lang, extra_context=text)
+            return reply
         except Exception as exc:
             logger.exception("Vision failed")
             await _log_usage(
@@ -499,23 +583,61 @@ async def generate_support_reply(
                 ask_screenshot=False,
             )
 
-    # === MATNLI MUROJAAT: 1 ta tezkor LLM chaqiruvi (rate-limitga tushmaslik uchun) ===
+    # === MATNLI MUROJAAT: 1 ta tezkor LLM chaqiruvi ===
     user_block = user_text.strip() or "(matn yo'q)"
+
+    # Bot imkoniyatlari haqidagi oddiy savollarga darhol aniq javob (LLM token sarflamasdan)
+    if _is_meta_capability_question(user_block):
+        return AIReply(
+            text=_ensure_contact_footer(_meta_short_reply(lang), lang),
+            confidence="VERIFIED",
+            model="meta-direct",
+            used_kb=False,
+            ask_screenshot=False,
+        )
+
+    low_u = user_block.lower()
+    is_casual = (
+        len(low_u) <= 45
+        and any(
+            w in low_u
+            for w in (
+                "salom", "assalom", "rahmat", "raxmat", "spasibo", "спасибо",
+                "привет", "здравств", "nimalar qila", "nima qila ol", "kim san",
+                "kimsan", "qanday yordam", "yordam bera ol",
+            )
+        )
+        and not any(
+            p in low_u
+            for p in ("xato", "error", "ошиб", "ishlamay", "ochilmay", "chiqmay", "qotib", "smena", "printer", "fiskal", "qarz")
+        )
+    )
+
     if lang == "ru":
         lang_line = "ЯЗЫК: весь ответ только на русском, без лишнего английского жаргона."
     else:
         lang_line = "TIL: butun javob o'zbek lotin tilida, ortiqcha inglizcha jargonsiz."
 
-    # Faqat oxirgi 4 ta qisqa xabar — eski suhbat aralashmasin
-    messages = [m for m in history[-4:] if m["role"] == "user"][-2:]
+    # Oldingi xabarlar (joriy xabarni dublikat qilmasdan, kontakt footerini olib tashlab va qisqartirib)
+    prior_history = list(history)
+    if prior_history and prior_history[-1]["role"] == "user" and prior_history[-1]["content"].strip() == user_block:
+        prior_history = prior_history[:-1]
+    messages = []
+    if not is_casual:
+        for h in prior_history[-4:]:
+            c = h["content"].split("Agar muammo hal bo'lmasa")[0].split("Если проблема не решилась")[0].strip()
+            if c:
+                messages.append({"role": h["role"], "content": c[:450]})
+
+    kb_section = "" if (is_casual or not articles) else f"\nKB (faqat savolga 100% mos bo'lsa foydalaning):\n{kb[:700]}\n"
     messages.append(
         {
             "role": "user",
             "content": (
                 f"{lang_line}\n"
-                f"Xodim xabari:\n{user_block}\n\n"
-                f"KB (mos bo'lsa foydalaning):\n{kb[:900]}\n\n"
-                "Endi AYNAN shu muammoga mos, qisqa, aniq va professional javob yozing."
+                f"Xodimning OXIRGI xabari:\n{user_block}\n"
+                f"{kb_section}\n"
+                "Faqat shu oxirgi xabarga aniq, qisqa va odamdek javob bering."
             ),
         }
     )
@@ -526,7 +648,7 @@ async def generate_support_reply(
             system=build_system_prompt(),
             messages=messages,
             temperature=0.2,
-            max_tokens=550,
+            max_tokens=900,
         )
         await _log_usage(
             db,
@@ -541,18 +663,15 @@ async def generate_support_reply(
         text = result.text.strip() or (
             "Muammo qabul qilindi. Iltimos, xato matnini aniqroq yozing yoki rasm yuboring."
         )
-        already_asked = any(
-            x in text.lower()
-            for x in ("skrinshot", "скриншот", "ekran rasm", "расм", "yozib yubor")
-        )
+        final_text = sanitize_plain_language(text, lang) if is_casual else _ensure_contact_footer(text, lang)
         reply = AIReply(
-            text=sanitize_plain_language(text),
+            text=final_text,
             confidence="LIKELY",
             model=result.model,
-            used_kb=bool(articles),
-            ask_screenshot=ask_shot and not already_asked,
+            used_kb=bool(articles) and not is_casual,
+            ask_screenshot=False,
         )
-        return _attach_guide(reply, user_text, lang)
+        return reply
     except GroqError as exc:
         logger.error("Groq failed: %s", exc)
         await _log_usage(
@@ -572,6 +691,7 @@ async def generate_support_reply(
             steps = a.steps or []
             step_lines = "\n".join(f"{i}. {s}" for i, s in enumerate(steps, 1))
             text = f"Muammo: {a.problem or a.title}\n{a.solution}\n{step_lines}"
+            text = apply_safety_filter(text, lang)
             return AIReply(text=text, confidence="VERIFIED", model="kb-fallback", used_kb=True)
         return AIReply(
             text="Hozir AI band. 1 daqiqadan keyin qayta yozing yoki /operator bosing." if lang != "ru" else "AI временно занят. Повторите через минуту или /operator.",
@@ -589,8 +709,9 @@ async def transcribe_voice(
 ) -> str:
     try:
         stt = get_stt()
-        lang = language_hint if language_hint in {"uz", "ru"} else None
-        result = await stt.transcribe(audio_bytes=audio_bytes, filename=filename, language=lang)
+        # Do NOT force Telegram UI language_code (many Uzbek users have Russian Telegram UI).
+        # Let Whisper auto-detect the actual spoken language (Uzbek vs Russian).
+        result = await stt.transcribe(audio_bytes=audio_bytes, filename=filename, language=None)
         await _log_usage(
             db,
             provider="groq",

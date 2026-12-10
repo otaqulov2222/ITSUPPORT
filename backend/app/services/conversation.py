@@ -227,6 +227,9 @@ async def complete_branch_registration(
     phone = account.phone or ""
     existing = await find_employee_by_phone(db, phone) if phone else None
     if existing:
+        existing.branch_id = branch.id
+        if full_name and full_name.strip():
+            existing.full_name = full_name.strip()
         return await _attach_employee(db, account, existing, phone)
 
     employee = Employee(
@@ -381,6 +384,44 @@ async def save_attachment_bytes(
     return attachment
 
 
+async def _enrich_conversations(db: AsyncSession, conversations: list[Conversation]) -> list[Conversation]:
+    if not conversations:
+        return conversations
+    conv_ids = [c.id for c in conversations]
+    res = await db.execute(
+        select(Message.conversation_id, Message.sender_type, Message.content_text, Message.content_type)
+        .where(Message.conversation_id.in_(conv_ids))
+        .order_by(Message.created_at.desc())
+    )
+    counts: dict[UUID, int] = {}
+    topics: dict[UUID, str] = {}
+    fallback_topics: dict[UUID, str] = {}
+    trivial = {"salom", "assalomu alaykum", "privet", "привет", "rahmat", "ok", "ha", "yo'q"}
+    for cid, sender, text, ctype in res.all():
+        counts[cid] = counts.get(cid, 0) + 1
+        if (sender or "").upper() in ("EMPLOYEE", "USER"):
+            clean = " ".join((text or "").split())
+            if not clean and ctype:
+                clean = f"[{ctype}]"
+            if clean:
+                if cid not in fallback_topics:
+                    fallback_topics[cid] = clean
+                if cid not in topics and clean.lower() not in trivial and len(clean) >= 6:
+                    topics[cid] = clean
+
+    for c in conversations:
+        emp = getattr(c, "employee", None)
+        br = getattr(c, "branch", None)
+        c.employee_name = emp.full_name if emp else None
+        c.employee_phone = emp.phone if emp else None
+        c.branch_name = br.name if br else None
+        c.branch_code = br.code if br else None
+        c.message_count = counts.get(c.id, 0)
+        raw_topic = c.subject or topics.get(c.id) or fallback_topics.get(c.id) or ""
+        c.topic_summary = (raw_topic[:110] + "…") if len(raw_topic) > 110 else (raw_topic or None)
+    return conversations
+
+
 async def list_conversations_for_actor(
     db: AsyncSession,
     actor: AccessContext,
@@ -400,13 +441,9 @@ async def list_conversations_for_actor(
     )
     result = await db.execute(stmt)
     conversations = list(result.scalars().all())
-    if actor.global_access:
-        return conversations
-    return [
-        c
-        for c in conversations
-        if c.branch_id in actor.branch_ids or True and c.branch_id in actor.branch_ids
-    ]
+    if not actor.global_access:
+        conversations = [c for c in conversations if c.branch_id in actor.branch_ids]
+    return await _enrich_conversations(db, conversations)
 
 
 async def get_conversation_for_actor(
@@ -433,6 +470,7 @@ async def get_conversation_for_actor(
         # Phase 2: regional scope refined in later phase; allow region-scoped readers
         if not actor.region_ids:
             raise HTTPException(status_code=403, detail="Suhbatga ruxsat yo'q")
+    await _enrich_conversations(db, [conversation])
     return conversation
 
 

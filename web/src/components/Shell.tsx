@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useAuth } from "@/lib/auth";
 import { Spinner } from "./ui";
 
@@ -15,7 +15,7 @@ const nav = [
   },
   {
     href: "/tickets",
-    label: "Tiketlar",
+    label: "Murojaatlar",
     icon: "M4 7a2 2 0 012-2h12a2 2 0 012 2v3a2 2 0 000 4v3a2 2 0 01-2 2H6a2 2 0 01-2-2v-3a2 2 0 000-4V7z",
   },
 ];
@@ -27,7 +27,7 @@ function Icon({ d }: { d: string }) {
       className="h-[18px] w-[18px] shrink-0"
       fill="none"
       stroke="currentColor"
-      strokeWidth="1.6"
+      strokeWidth="1.75"
       strokeLinecap="round"
       strokeLinejoin="round"
     >
@@ -40,35 +40,87 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const { me, loading, logout } = useAuth();
   const pathname = usePathname();
   const router = useRouter();
+  const [collapsed, setCollapsed] = useState(false);
 
   useEffect(() => {
     if (!loading && !me) router.replace("/login");
   }, [loading, me, router]);
 
+  useEffect(() => {
+    try {
+      if (localStorage.getItem("vm_sidebar_collapsed") === "1") {
+        setCollapsed(true);
+      }
+    } catch {
+      /* ignore */
+    }
+  }, []);
+
+  function toggleSidebar() {
+    setCollapsed((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem("vm_sidebar_collapsed", next ? "1" : "0");
+      } catch {
+        /* ignore */
+      }
+      return next;
+    });
+  }
+
   if (loading || !me) {
     return (
-      <div className="flex min-h-screen items-center justify-center">
+      <div className="flex min-h-screen items-center justify-center bg-[#F6F4FA]">
         <Spinner />
       </div>
     );
   }
 
   return (
-    <div className="flex min-h-screen">
-      <aside className="sticky top-0 hidden h-screen w-60 shrink-0 flex-col bg-slate-900 text-slate-300 md:flex">
-        <div className="flex items-center gap-2.5 border-b border-slate-800 px-5 py-4">
-          <div className="flex h-8 w-8 items-center justify-center rounded-md bg-brand-600 text-white">
-            <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round">
-              <path d="M12 5v14M5 12h14" />
+    <div className="flex min-h-screen bg-[#F6F4FA]">
+      {/* Chap yig'iladigan menyu */}
+      <aside
+        className={`sticky top-0 hidden h-screen shrink-0 flex-col bg-gradient-to-b from-[#1A092E] via-[#220C3D] to-[#130622] text-purple-100/80 shadow-xl transition-[width] duration-200 md:flex ${
+          collapsed ? "w-[68px]" : "w-56"
+        }`}
+      >
+        {/* Yuqori qism: ixcham brend + yig'ish tugmasi */}
+        <div
+          className={`flex h-14 items-center border-b border-white/10 ${
+            collapsed ? "justify-center px-2" : "justify-between px-4"
+          }`}
+        >
+          {!collapsed && (
+            <Link href="/" className="flex items-center gap-2 truncate">
+              <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-[#FFCC00]" />
+              <span className="truncate text-sm font-bold tracking-[0.14em] text-white">
+                VAKSINAMED
+              </span>
+            </Link>
+          )}
+          <button
+            type="button"
+            onClick={toggleSidebar}
+            title={collapsed ? "Menyuni ochish" : "Menyuni yig'ish"}
+            aria-label={collapsed ? "Menyuni ochish" : "Menyuni yig'ish"}
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-white/15 bg-white/[0.06] text-purple-100 transition hover:border-[#FFCC00]/50 hover:bg-white/[0.12] hover:text-[#FFCC00]"
+          >
+            <svg
+              viewBox="0 0 24 24"
+              className={`h-4 w-4 transition-transform duration-200 ${collapsed ? "rotate-180" : ""}`}
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <path d="M15 18l-6-6 6-6" />
             </svg>
-          </div>
-          <div className="leading-tight">
-            <div className="text-sm font-semibold text-white">Pharmacy Support</div>
-            <div className="text-[11px] text-slate-400">Operations console</div>
-          </div>
+          </button>
         </div>
 
-        <nav className="flex-1 space-y-0.5 px-3 py-4">
+        {/* Navigatsiya */}
+        <nav className="flex-1 space-y-1 px-2.5 py-4">
           {nav.map((item) => {
             const active =
               item.href === "/" ? pathname === "/" : pathname.startsWith(item.href);
@@ -76,49 +128,73 @@ export function Shell({ children }: { children: React.ReactNode }) {
               <Link
                 key={item.href}
                 href={item.href}
-                className={`flex items-center gap-3 rounded-md px-3 py-2 text-sm transition-colors ${
+                title={collapsed ? item.label : undefined}
+                className={`group flex items-center rounded-xl py-2.5 text-sm transition-all ${
+                  collapsed ? "justify-center px-0" : "gap-3 px-3"
+                } ${
                   active
-                    ? "bg-slate-800 font-medium text-white shadow-[inset_2px_0_0_#14b8a6]"
-                    : "text-slate-400 hover:bg-slate-800/60 hover:text-slate-100"
+                    ? "bg-white/[0.12] font-semibold text-white shadow-[inset_3px_0_0_#FFCC00]"
+                    : "text-purple-200/70 hover:bg-white/[0.06] hover:text-white"
                 }`}
               >
-                <Icon d={item.icon} />
-                {item.label}
+                <span className={active ? "text-[#FFCC00]" : "text-purple-300/65 group-hover:text-white"}>
+                  <Icon d={item.icon} />
+                </span>
+                {!collapsed && <span className="truncate">{item.label}</span>}
               </Link>
             );
           })}
         </nav>
 
-        <div className="border-t border-slate-800 p-4">
-          <div className="truncate text-sm font-medium text-slate-100">{me.full_name}</div>
-          <div className="truncate text-xs text-slate-400">{me.email}</div>
-          <div className="mt-1 truncate text-[11px] uppercase tracking-wide text-brand-400">
-            {me.roles.join(", ")}
-          </div>
+        {/* Faqat ixcham chiqish tugmasi */}
+        <div className="border-t border-white/10 p-2.5">
           <button
             onClick={logout}
-            className="mt-3 w-full rounded-md border border-slate-700 px-3 py-1.5 text-xs font-medium text-slate-300 hover:bg-slate-800"
+            title="Chiqish"
+            className={`flex w-full items-center rounded-xl py-2.5 text-xs font-medium text-purple-200/80 transition hover:bg-red-500/15 hover:text-red-200 ${
+              collapsed ? "justify-center px-0" : "gap-2.5 px-3"
+            }`}
           >
-            Chiqish
+            <svg
+              viewBox="0 0 24 24"
+              className="h-4 w-4 shrink-0"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.8"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <path d="M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4M16 17l5-5-5-5M21 12H9" />
+            </svg>
+            {!collapsed && <span>Chiqish</span>}
           </button>
         </div>
       </aside>
 
+      {/* To'liq kenglikdagi asosiy qism (bo'sh chetlar yo'q) */}
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex items-center justify-between border-b border-slate-200 bg-white px-4 py-3 md:hidden">
-          <span className="text-sm font-semibold text-slate-900">Pharmacy Support</span>
+        <header className="flex items-center justify-between border-b border-purple-100 bg-white px-4 py-3 md:hidden">
+          <span className="text-sm font-bold tracking-[0.12em] text-brand-800">VAKSINAMED</span>
           <div className="flex items-center gap-3 text-sm">
-            {nav.map((n) => (
-              <Link key={n.href} href={n.href} className="text-slate-600 hover:text-brand-700">
-                {n.label.split(" ")[0]}
-              </Link>
-            ))}
-            <button onClick={logout} className="text-slate-500">
+            {nav.map((n) => {
+              const active = n.href === "/" ? pathname === "/" : pathname.startsWith(n.href);
+              return (
+                <Link
+                  key={n.href}
+                  href={n.href}
+                  className={active ? "font-semibold text-brand-700" : "text-slate-600"}
+                >
+                  {n.label.split(" ")[0]}
+                </Link>
+              );
+            })}
+            <button onClick={logout} className="text-slate-500 hover:text-red-600">
               Chiqish
             </button>
           </div>
         </header>
-        <main className="mx-auto w-full max-w-6xl flex-1 px-6 py-8">{children}</main>
+
+        <main className="w-full flex-1 px-4 py-5 sm:px-6">{children}</main>
       </div>
     </div>
   );

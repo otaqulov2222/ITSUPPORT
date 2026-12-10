@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from app.ai.safety import apply_safety_filter
+
 
 GUIDES_DIR = Path(__file__).resolve().parent.parent / "assets" / "guides"
 
@@ -63,8 +65,8 @@ GUIDES: list[VisualGuide] = [
             ),
             GuideStep(
                 "freeze_04.png",
-                "4-qadam: Yana qotsa — vazifalar oynasida (Ctrl+Shift+Esc) to'xtating, keyin oching",
-                "Шаг 4: Если снова зависнет — завершите в диспетчере задач",
+                "4-qadam: Yana qotsa — kompyuterni qayta yoqing (Boshlash → Quvvat → Qayta yuklash)",
+                "Шаг 4: Если снова зависнет — перезагрузите компьютер (Пуск → Выключение → Перезагрузка)",
             ),
         ],
     ),
@@ -196,28 +198,13 @@ GUIDES: list[VisualGuide] = [
         ),
         title_uz="FOM ochilmayapti — qadamlar",
         title_ru="FOM не открывается — шаги",
-        youtube_uz="https://www.youtube.com/results?search_query=Windows+dastur+ochilmayapti+vazifalar+boshqaruvchisi",
-        youtube_ru="https://www.youtube.com/results?search_query=программа+не+открывается+диспетчер+задач+завершить",
+        youtube_uz="https://www.youtube.com/results?search_query=Windows+dastur+ochilmayapti+kompyuterni+qayta+yoqish",
+        youtube_ru="https://www.youtube.com/results?search_query=программа+не+открывается+перезагрузка+компьютера",
         steps=[
             GuideStep(
                 "fom_01.png",
-                "1-qadam: Ctrl+Shift+Esc — vazifalar oynasini oching",
-                "Шаг 1: Ctrl+Shift+Esc — откройте диспетчер задач",
-            ),
-            GuideStep(
-                "fom_02.png",
-                "2-qadam: FOM jarayonini topib to'xtating",
-                "Шаг 2: Найдите процесс FOM и завершите его",
-            ),
-            GuideStep(
-                "fom_03.png",
-                "3-qadam: Yorliqni o'ng tugma → administrator huquqi bilan oching",
-                "Шаг 3: Ярлык → правой кнопкой → от имени администратора",
-            ),
-            GuideStep(
-                "fom_04.png",
-                "4-qadam: Ishlamasa kompyuterni qayta yoqing",
-                "Шаг 4: Если не помогло — перезагрузите компьютер",
+                "1-qadam: Kompyuterni qayta yoqing (Boshlash → Quvvat → Qayta yuklash), keyin FOM ni oching",
+                "Шаг 1: Перезагрузите компьютер (Пуск → Выключение → Перезагрузка), затем откройте FOM",
             ),
         ],
     ),
@@ -428,6 +415,30 @@ class MatchedGuide:
     title: str
 
 
+PRINT_QUEUE_MARKS: tuple[str, ...] = (
+    "zadacha",
+    "задач",
+    "очеред",
+    "очистить очеред",
+    "queue",
+    "xp-58",
+    "xp58",
+    "xp 58",
+    "проблема с принтером",
+    "problema s printerom",
+    "chop etish navbati",
+    "navbatda qolib",
+    "navbatda turib",
+    "qolib ketgan chop",
+)
+
+
+def is_print_queue_issue(text: str) -> bool:
+    """Chop etish navbatida qotib qolgan ish (print queue) belgilari."""
+    t = (text or "").lower()
+    return any(mark in t for mark in PRINT_QUEUE_MARKS)
+
+
 def classify_problem(blob: str) -> str | None:
     """Return problem class: freeze | fiscal | printer | smena | ... or None.
 
@@ -478,6 +489,8 @@ def classify_problem(blob: str) -> str | None:
     if has_fiscal and has_freeze:
         # Ikkalasi bo'lsa: aniq фискализ matni ustun
         return "fiscal"
+    if is_print_queue_issue(t):
+        return "print_queue"
     if any(
         x in t
         for x in (
@@ -516,6 +529,9 @@ def match_guide(
         return None
 
     kind = classify_problem(t)
+    if kind == "print_queue":
+        # Navbat tozalash — rasmli cable qadamlari emas, matnli aniq yo'riqnoma (orchestrator)
+        return None
     id_map = {
         "freeze": "app_freeze",
         "fiscal": "fiscal_modul_mcr",
@@ -571,9 +587,13 @@ def _pack_guide(guide: VisualGuide, lang: str) -> MatchedGuide:
     )
 
 
-def sanitize_plain_language(text: str) -> str:
-    """Strip English jargon / confidence labels from user-facing reply."""
-    out = text or ""
+def sanitize_plain_language(text: str, lang: str = "uz") -> str:
+    """Strip English jargon / confidence labels / raw markdown from user-facing reply.
+
+    Xavfli tavsiyalar (Ctrl+Shift+Esc, vazifalar oynasi, drayver o'chirish va h.k.)
+    xavfsiz qayta yoqish qadami bilan almashtiriladi.
+    """
+    out = (text or "").replace("**", "").replace("`", "").replace("### ", "").replace("## ", "").replace("---", "")
     for eng, uz in _EN_REPLACEMENTS:
         out = out.replace(eng, uz)
     # Clean empty confidence lines
@@ -596,7 +616,7 @@ def sanitize_plain_language(text: str) -> str:
             continue
         cleaned.append(line)
         prev_blank = blank
-    return "\n".join(cleaned).strip()
+    return apply_safety_filter("\n".join(cleaned).strip(), lang)
 
 
 def append_youtube(text: str, youtube_url: str | None, lang: str) -> str:

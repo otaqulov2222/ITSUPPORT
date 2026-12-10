@@ -6,6 +6,7 @@ import logging
 from telegram.ext import (
     Application,
     CommandHandler,
+    InlineQueryHandler,
     MessageHandler,
     filters,
 )
@@ -51,9 +52,11 @@ def build_application() -> Application:
         .build()
     )
     app.add_handler(CommandHandler("start", handlers.cmd_start))
+    app.add_handler(CommandHandler("reset", handlers.cmd_reset))
     app.add_handler(CommandHandler("help", handlers.cmd_help))
     app.add_handler(CommandHandler("ticket", handlers.cmd_ticket))
     app.add_handler(CommandHandler("operator", handlers.cmd_operator))
+    app.add_handler(InlineQueryHandler(handlers.handle_inline_query))
     app.add_handler(MessageHandler(filters.CONTACT, handlers.handle_contact))
     app.add_handler(MessageHandler(filters.PHOTO, handlers.handle_photo))
     app.add_handler(MessageHandler(filters.Document.ALL, handlers.handle_document))

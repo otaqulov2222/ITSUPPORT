@@ -5,8 +5,8 @@ import { AuthProvider } from "@/lib/auth";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Pharmacy Support Console",
-  description: "Pharmacy AI Support — admin dashboard",
+  title: "VAKSINAMED IT — Murojaatlar konsoli",
+  description: "VAKSINAMED IT — dorixona murojaatlari va AI yordamchi boshqaruv paneli",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

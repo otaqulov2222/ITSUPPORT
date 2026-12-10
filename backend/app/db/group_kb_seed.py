@@ -6,6 +6,38 @@ Asosiy mavzular: kompyuter, Wi‑Fi, terminal, telefon, kamera, chek printer, An
 
 GROUP_KB_SEED: list[dict] = [
     {
+        "title": "XP-58 printer — chop etish navbatida qolib ketgan zadacha",
+        "category": "PRINTING",
+        "problem": (
+            "Printerda chop etish navbatida zadacha qolib ketgan, shu sabab yangi chek chiqmayapti "
+            "(XP-58 yoki boshqa printer, F-Kassa «Проблема с принтером»)"
+        ),
+        "symptoms": (
+            "zadacha qolib ketgan; zadacha o'chmayapti; navbat tiqilib qolgan; очередь печати; "
+            "очистить очередь печати; xp-58; проблема с принтером; chek chiqmayapti; printer ishlamayapti"
+        ),
+        "root_cause": "Printer navbatida xato bo'lgan yoki yopilmagan chop etish ishi turibdi, yangi chekni blokirovka qiladi",
+        "solution": (
+            "Boshqaruv paneli → «Просмотр устройств и принтеров» → XP-58 ustiga o'ng tugma → "
+            "«Просмотр очереди печати» → «Принтер» menyusi → «Очистить очередь печати». "
+            "Keyin F-Kassa dagi «Проблема с принтером» oynasida OK bosing va chekni qayta chiqaring. "
+            "Kompyuterni qayta yoqish shart emas."
+        ),
+        "steps": [
+            "«Пуск» (Boshlash) ni bosib «Панель управления» (Boshqaruv paneli) ni oching",
+            "«Просмотр устройств и принтеров» (Qurilma va printerlarni ko'rish) ni bosing",
+            "Ro'yxatdan XP-58 printerni toping",
+            "XP-58 ustiga sichqonchaning O'NG tugmasi bilan bosing",
+            "«Просмотр очереди печати» (Chop etish navbatini ko'rish) ni tanlang",
+            "Ochilgan oynaning yuqorisidagi «Принтер» menyusini bosing",
+            "«Очистить очередь печати» (Chop etish navbatini tozalash) ni bosing; tasdiqlash so'ralsa «Да» ni bosing",
+            "Navbat bo'shagach oynani yoping. F-Kassa dagi «Проблема с принтером» oynasida «OK» ni bosing",
+            "Chekni qayta chiqaring",
+            "Chek baribir chiqmasa — printer yoqilganini, kabeli va qog'ozini tekshiring; ekran rasmini yoki AnyDesk ID ni IT ga yuboring",
+        ],
+        "related_software": ["XP-58", "Printer", "F-Kassa", "FOM", "Windows"],
+    },
+    {
         "title": "F-Kassa / dastur qotib qoldi (Не отвечает)",
         "category": "SOFTWARE",
         "problem": "F-Kassa yoki FOM qotib qolgan, Windows «Не отвечает» / «Закрыть программу» chiqadi",

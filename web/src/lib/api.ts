@@ -3,7 +3,9 @@ import type {
   ConversationDetail,
   Me,
   Message,
+  StatsOverview,
   Ticket,
+  TicketDetail,
   TokenResponse,
 } from "./types";
 
@@ -132,4 +134,35 @@ export const api = {
       body: JSON.stringify({ ai_enabled }),
     }),
   tickets: (limit = 100) => request<Ticket[]>(`/tickets?limit=${limit}`),
+  ticket: (id: string) => request<TicketDetail>(`/tickets/${id}`),
+  resolveTicket: (id: string) =>
+    request<Ticket>(`/tickets/${id}/resolve`, {
+      method: "POST",
+    }),
+  changeTicketStatus: (id: string, status: string, comment?: string, notify = true) =>
+    request<Ticket>(`/tickets/${id}/status`, {
+      method: "POST",
+      body: JSON.stringify({ status, comment: comment?.trim() || null, notify_employee: notify }),
+    }),
+  changeTicketPriority: (id: string, priority: string) =>
+    request<Ticket>(`/tickets/${id}/priority`, {
+      method: "POST",
+      body: JSON.stringify({ priority }),
+    }),
+  assignTicket: (id: string, assigneeId: string) =>
+    request<Ticket>(`/tickets/${id}/assign`, {
+      method: "POST",
+      body: JSON.stringify({ assignee_id: assigneeId }),
+    }),
+  addTicketNote: (id: string, text: string) =>
+    request<TicketDetail>(`/tickets/${id}/notes`, {
+      method: "POST",
+      body: JSON.stringify({ text }),
+    }),
+  stats: () => request<StatsOverview>("/stats/overview"),
+  broadcast: (text: string) =>
+    request<{ total: number; sent: number; failed: number }>("/conversations/broadcast", {
+      method: "POST",
+      body: JSON.stringify({ text }),
+    }),
 };

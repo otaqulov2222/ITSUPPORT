@@ -4,7 +4,17 @@ import logging
 from pathlib import Path
 
 from sqlalchemy import select
-from telegram import InputFile, KeyboardButton, ReplyKeyboardMarkup, ReplyKeyboardRemove, Update
+from telegram import (
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    InlineQueryResultArticle,
+    InputFile,
+    InputTextMessageContent,
+    KeyboardButton,
+    ReplyKeyboardMarkup,
+    ReplyKeyboardRemove,
+    Update,
+)
 from telegram.ext import ContextTypes
 
 from app.db.models import ProcessedTelegramUpdate
@@ -32,7 +42,7 @@ async def _send_ai_reply(message, ai) -> int:
         reply_text += (
             "\n\n📸 Iltimos, ekrandagi xato rasmini yuboring — aniqroq yordam beraman."
         )
-    sent = await message.reply_text(reply_text[:4000])
+    sent = await message.reply_text(reply_text[:4000], disable_web_page_preview=True)
     last_id = sent.message_id
 
     images = [gi for gi in (getattr(ai, "guide_images", None) or []) if Path(gi.path).is_file()]
@@ -88,6 +98,15 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         await db.commit()
 
         if account.registration_state == "VERIFIED" and account.employee_id:
+            from app.db.models import Conversation
+            convs = (
+                await db.execute(
+                    select(Conversation).where(Conversation.telegram_account_id == account.id)
+                )
+            ).scalars().all()
+            for c in convs:
+                c.ai_enabled = True
+            await db.commit()
             await update.message.reply_text(
                 "Xush kelibsiz! 👋\n\n"
                 "Muammoni aniq tarzda matn ko'rinishida yozing yoki tiniq bo'lgan rasmni tashlang "
@@ -102,24 +121,167 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             )
 
 
+async def handle_inline_query(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Live letter-by-letter branch search (Latin & Cyrillic) right inside Telegram."""
+    iq = update.inline_query
+    if not iq:
+        return
+    raw_q = (iq.query or "").strip()
+    q = _norm_uz(raw_q)
+
+    async with SessionLocal() as db:
+        from app.db.models import Branch
+
+        all_branches = _filter_visible_branches(
+            (await db.execute(select(Branch).order_by(Branch.code.asc()))).scalars().all()
+        )
+
+    if q:
+        matches = [
+            b
+            for b in all_branches
+            if q in _norm_uz(b.name)
+            or q in _norm_uz(b.code)
+            or (raw_q.isdigit() and str(_branch_num(b.code) or "").startswith(raw_q))
+        ]
+    else:
+        matches = all_branches
+
+    offset = int(iq.offset) if (iq.offset and iq.offset.isdigit()) else 0
+    page = matches[offset : offset + 50]
+    next_offset = str(offset + 50) if (offset + 50) < len(matches) else ""
+
+    results = []
+    for b in page:
+        num = _branch_num(b.code)
+        title = f"🏥 {num}. {b.name}" if num else f"🏥 {b.code} — {b.name}"
+        results.append(
+            InlineQueryResultArticle(
+                id=str(b.id),
+                title=title,
+                description=f"Kod: {b.code} • Tanlash uchun bosing",
+                input_message_content=InputTextMessageContent(title),
+            )
+        )
+
+    await iq.answer(results, cache_time=5, is_personal=False, next_offset=next_offset)
+
+
 async def cmd_help(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if update.message:
         await update.message.reply_text(HELP_TEXT)
 
 
-def _branch_keyboard(branches) -> ReplyKeyboardMarkup:
-    rows = []
+def _normalize_uz_phone(raw: str) -> str | None:
+    digits = "".join(ch for ch in (raw or "") if ch.isdigit())
+    if len(digits) == 9:
+        return f"+998{digits}"
+    if len(digits) == 12 and digits.startswith("998"):
+        return f"+{digits}"
+    return None
+
+
+async def cmd_reset(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Qayta ro'yxatdan o'tish (telefon -> ism -> filial)."""
+    if not update.effective_user or not update.message:
+        return
+    async with SessionLocal() as db:
+        if update.update_id and not await _mark_update(db, update.update_id):
+            await db.commit()
+            return
+        account = await conversation_service.get_or_create_telegram_account(
+            db,
+            telegram_user_id=update.effective_user.id,
+            chat_id=update.effective_chat.id if update.effective_chat else update.effective_user.id,
+            username=update.effective_user.username,
+            language_code=update.effective_user.language_code,
+        )
+        account.registration_state = "AWAITING_PHONE"
+        account.employee_id = None
+        account.phone = None
+        account.pending_full_name = "__RESET__"
+        from app.db.models import Conversation
+        convs = (
+            await db.execute(
+                select(Conversation).where(Conversation.telegram_account_id == account.id)
+            )
+        ).scalars().all()
+        for c in convs:
+            c.ai_enabled = True
+        await db.commit()
+    await update.message.reply_text(
+        "Ro'yxatdan o'tish qayta boshlandi.\n"
+        "Telefon raqamingizni pastdagi tugma orqali ulashing yoki qo'lda yozing "
+        "(masalan: `901234567` yoki `+998941234567`):",
+        reply_markup=_phone_keyboard(),
+    )
+
+
+_CYR_TO_LAT = {
+    "а": "a", "б": "b", "в": "v", "г": "g", "д": "d", "е": "e", "ё": "yo",
+    "ж": "j", "з": "z", "и": "i", "й": "y", "к": "k", "л": "l", "м": "m",
+    "н": "n", "о": "o", "п": "p", "р": "r", "с": "s", "т": "t", "у": "u",
+    "ф": "f", "х": "x", "ц": "ts", "ч": "ch", "ш": "sh", "щ": "sh",
+    "ъ": "", "ы": "i", "ь": "", "э": "e", "ю": "yu", "я": "ya",
+    "ў": "o", "қ": "q", "ғ": "g", "ҳ": "h",
+}
+
+
+def _norm_uz(text: str) -> str:
+    """Normalize Uzbek/Russian text (Cyrillic & Latin) for tolerant search."""
+    s = (text or "").lower().strip()
+    out = []
+    for ch in s:
+        out.append(_CYR_TO_LAT.get(ch, ch))
+    res = "".join(out)
+    for old, new in (("o'", "o"), ("g'", "g"), ("ʻ", ""), ("ʼ", ""), ("'", ""), ("h", "x"), ("-", " "), (".", " ")):
+        res = res.replace(old, new)
+    return " ".join(res.split())
+
+
+def _branch_num(code: str) -> int | None:
+    if code and code.upper().startswith("F-"):
+        part = code[2:].lstrip("0") or "0"
+        if part.isdigit():
+            return int(part)
+    return None
+
+
+def _branch_label(b) -> str:
+    num = _branch_num(b.code)
+    if num is not None and num > 0:
+        num_str = f"{num:03d}"
+        raw = f"🏥 {num_str}. {b.name}"
+    else:
+        raw = f"🏥 {b.code} — {b.name}"
+    # Telegram trims trailing spaces and centers button text.
+    # Braille blank (\u2800) is NOT trimmed by Telegram, so padding with it aligns icons/numbers vertically.
+    target_len = 24
+    if len(raw) < target_len:
+        raw = raw + ("\u2800" * (target_len - len(raw)))
+    return raw[:64]
+
+
+def _filter_visible_branches(branches):
+    real = [b for b in branches if b.code != "F-000" and not b.code.startswith("TAS-")]
+    return real if real else list(branches)
+
+
+def _branch_keyboard(branches, include_all_btn: bool = False) -> ReplyKeyboardMarkup:
+    visible = _filter_visible_branches(branches)
+    rows = [[KeyboardButton("🔎 Filial qidirish")]]
     row = []
-    for b in branches:
-        label = f"{b.code} — {b.name}"[:64]
-        row.append(KeyboardButton(label))
-        if len(row) == 1:
+    for b in visible:
+        row.append(KeyboardButton(_branch_label(b)))
+        if len(row) == 2:
             rows.append(row)
             row = []
     if row:
         rows.append(row)
-    if not rows:
-        rows = [[KeyboardButton("TAS-001 — Demo filial")]]
+    if include_all_btn:
+        rows.append([KeyboardButton("📋 Barcha filiallar")])
+    if len(rows) == 1:
+        rows.append([KeyboardButton("🏥   1. Аския")])
     return ReplyKeyboardMarkup(rows, resize_keyboard=True, one_time_keyboard=True)
 
 
@@ -143,9 +305,15 @@ async def handle_contact(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
             language_code=update.effective_user.language_code,
         )
         try:
+            force_rereg = account.pending_full_name == "__RESET__"
             state, employee = await conversation_service.start_phone_registration(
                 db, account, contact.phone_number
             )
+            if force_rereg:
+                account.registration_state = "AWAITING_NAME"
+                account.employee_id = None
+                account.pending_full_name = None
+                state = "AWAITING_NAME"
             await db.commit()
             if state == "VERIFIED" and employee:
                 await update.message.reply_text(
@@ -208,28 +376,65 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
 
         # Self-registration steps
         if account.registration_state == "AWAITING_PHONE" or not account.phone:
-            await db.commit()
-            await update.message.reply_text(
-                "Avval telefon raqamingizni ulashing: /start",
-                reply_markup=_phone_keyboard(),
-            )
+            normalized = _normalize_uz_phone(text)
+            if not normalized:
+                await db.commit()
+                await update.message.reply_text(
+                    "Telefon raqamingizni pastdagi tugma orqali ulashing yoki qo'lda yozing "
+                    "(masalan: `901234567` yoki `+998941234567`):",
+                    reply_markup=_phone_keyboard(),
+                )
+                return
+            try:
+                force_rereg = account.pending_full_name == "__RESET__"
+                state, employee = await conversation_service.start_phone_registration(
+                    db, account, normalized
+                )
+                if force_rereg:
+                    account.registration_state = "AWAITING_NAME"
+                    account.employee_id = None
+                    account.pending_full_name = None
+                    state = "AWAITING_NAME"
+                await db.commit()
+                if state == "VERIFIED" and employee:
+                    await update.message.reply_text(
+                        f"Xush kelibsiz, {employee.full_name}! 👋\n\n"
+                        "Muammoni aniq tarzda matn ko'rinishida yozing yoki tiniq bo'lgan rasmni tashlang "
+                        "(rasmda muammo aniq ko'ringan bo'lsin).\n"
+                        "Rasmni muammoning izohi bilan birga yuborishingiz ham mumkin.",
+                        reply_markup=ReplyKeyboardRemove(),
+                    )
+                else:
+                    await update.message.reply_text(
+                        "Telefon qabul qilindi.\nIltimos, to'liq ismingizni yozing (masalan: Ali Valiyev).",
+                        reply_markup=ReplyKeyboardRemove(),
+                    )
+            except Exception as exc:
+                await db.rollback()
+                await update.message.reply_text(str(getattr(exc, "detail", exc)))
             return
 
         if account.registration_state == "AWAITING_NAME":
             try:
                 await conversation_service.complete_name_registration(db, account, text)
-                from app.db.models import Branch
-
-                branches = (
-                    await db.execute(select(Branch).order_by(Branch.code.asc()))
-                ).scalars().all()
                 await db.commit()
+                inline_kb = InlineKeyboardMarkup(
+                    [
+                        [
+                            InlineKeyboardButton(
+                                "🔎 Filial qidirish va tanlash (jonli qidiruv)",
+                                switch_inline_query_current_chat="",
+                            )
+                        ]
+                    ]
+                )
                 await update.message.reply_text(
-                    "Filialingizni pastdagi ro'yxatdan tanlang yoki yozing:\n"
-                    "• raqam: masalan `22`\n"
-                    "• yoki nomi: masalan `Чилонзор`\n\n"
-                    "Выберите филиал из списка ниже или введите номер/название.",
-                    reply_markup=_branch_keyboard(branches),
+                    "🏥 Filialingizni tanlang:\n\n"
+                    "Pastdagi «🔎 Filial qidirish va tanlash» tugmasini bosing — "
+                    "barcha dorixonalar chapdan tekis ro'yxatda chiqadi va harf yozishingiz "
+                    "bilan (lotin yoki kirillchada) jonli ravishda saralanib boradi.\n\n"
+                    "Yoki filial raqamini/nomini to'g'ridan-to'g'ri yozib yuboring (masalan: 22 yoki Chilonzor).",
+                    reply_markup=inline_kb,
                 )
             except Exception as exc:
                 await db.rollback()
@@ -238,20 +443,73 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
 
         if account.registration_state == "AWAITING_BRANCH":
             try:
+                from app.db.models import Branch
+
+                all_branches = _filter_visible_branches(
+                    (await db.execute(select(Branch).order_by(Branch.code.asc()))).scalars().all()
+                )
+                if text.strip() == "🔎 Filial qidirish":
+                    await db.commit()
+                    await update.message.reply_text(
+                        "🔎 Qidirmoqchi bo'lgan filial nomini (lotin yoki kirillchada) "
+                        "yoki raqamini yozing:\n"
+                        "Masalan: `Chilonzor`, `Чилонзор`, `Askiya` yoki `22`",
+                        reply_markup=ReplyKeyboardRemove(),
+                    )
+                    return
+
+                if text.strip() == "📋 Barcha filiallar":
+                    await db.commit()
+                    await update.message.reply_text(
+                        "🏥 Barcha filiallar ro'yxati — tanlang yoki nomini/raqamini yozing:",
+                        reply_markup=_branch_keyboard(all_branches),
+                    )
+                    return
+
+                clean = text.replace("🏥", "").replace("\u2800", "").strip()
+                selected_branch = None
+
+                # 1. Exact button tap ("001. Аския") or pure number ("22")
+                if clean.isdigit():
+                    target_code = f"F-{int(clean):03d}"
+                    selected_branch = next((b for b in all_branches if b.code == target_code), None)
+                if not selected_branch and "." in clean:
+                    left = clean.split(".", 1)[0].strip()
+                    if left.isdigit():
+                        target_code = f"F-{int(left):03d}"
+                        selected_branch = next((b for b in all_branches if b.code == target_code), None)
+
+                # 2. Latin/Cyrillic tolerant search — ALWAYS show matching buttons so user can tap to select
+                if not selected_branch:
+                    q = _norm_uz(clean)
+                    matches = [
+                        b for b in all_branches
+                        if q and (q in _norm_uz(b.name) or q in _norm_uz(b.code))
+                    ]
+                    if matches:
+                        await db.commit()
+                        await update.message.reply_text(
+                            f"🔎 «{clean}» bo'yicha {len(matches)} ta filial topildi.\n"
+                            "Pastdan kerakli dorixonani bosib tanlang:",
+                            reply_markup=_branch_keyboard(matches, include_all_btn=True),
+                        )
+                        return
+
                 full_name = account.pending_full_name or update.effective_user.full_name or "Xodim"
                 employee = await conversation_service.complete_branch_registration(
                     db,
                     account,
-                    branch_code_or_name=text,
+                    branch_id=selected_branch.id if selected_branch else None,
+                    branch_code_or_name=None if selected_branch else clean,
                     full_name=full_name,
                 )
-                from app.db.models import Branch
-
                 branch = await db.get(Branch, employee.branch_id)
                 await db.commit()
+                b_num = _branch_num(branch.code) if branch else None
+                b_title = f"{b_num}. {branch.name}" if (branch and b_num) else (branch.name if branch else "")
                 await update.message.reply_text(
                     f"✅ Ro'yxatdan o'tdingiz: {employee.full_name}\n"
-                    f"Filial: {branch.code if branch else ''} — {branch.name if branch else ''}\n\n"
+                    f"🏥 Filial: {b_title}\n\n"
                     "Endi muammoni aniq tarzda matn ko'rinishida yozing yoki tiniq bo'lgan rasmni tashlang "
                     "(rasmda muammo aniq ko'ringan bo'lsin).\n"
                     "Rasmni muammoning izohi bilan birga yuborishingiz ham mumkin.",
@@ -482,6 +740,39 @@ async def handle_document(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         )
         await db.commit()
         await conversation_service.publish_message_event(conversation, message)
+
+        # Agar hujjat rasm bo'lsa (masalan Telegram Desktop'dan siqilmasdan yuborilgan skrinshot) — Vision AI tahlil qiladi
+        if conversation.ai_enabled and (doc.mime_type or "").startswith("image/"):
+            await update.message.chat.send_action("typing")
+            async with SessionLocal() as db2:
+                from app.ai.orchestrator import generate_support_reply
+
+                conv = await db2.get(type(conversation), conversation.id)
+                if not conv:
+                    return
+                ai = await generate_support_reply(
+                    db2,
+                    conversation_id=conv.id,
+                    user_text=update.message.caption or "Screenshot yuborildi",
+                    image_bytes=data,
+                    image_mime=doc.mime_type or "image/jpeg",
+                )
+                last_id = await _send_ai_reply(update.message, ai)
+                ai_msg = await conversation_service.add_message(
+                    db2,
+                    conversation=conv,
+                    sender_type="AI",
+                    content_text=ai.text,
+                    content_type="TEXT",
+                    telegram_message_id=last_id,
+                    idempotency_key=f"ai-doc:{update.update_id}",
+                    ai_confidence=ai.confidence,
+                    ai_model=ai.model,
+                )
+                await db2.commit()
+                await conversation_service.publish_message_event(conv, ai_msg)
+            return
+
         await update.message.reply_text("Hujjat qabul qilindi.")
 
 
@@ -686,5 +977,8 @@ async def cmd_operator(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         await db.commit()
         await update.message.reply_text(
             f"Administratorga ulandik. Ticket: {ticket.public_code}\n"
-            "AI pauza qilindi. Tez orada javob berishadi."
+            "AI pauza qilindi. Tez orada javob berishadi.\n\n"
+            "Shoshilinch murojaat uchun:\n"
+            "✈️ Telegram: https://t.me/Abduraximovkozim\n"
+            "📞 Telefon: +998 94 645 49 53"
         )

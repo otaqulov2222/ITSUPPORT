@@ -1,15 +1,21 @@
+from pathlib import Path
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import FileResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 from telegram import Bot
 
 from app.api.deps import get_access_context
 from app.core.config import get_settings
+from app.core.security import decode_token
+from app.db.models import Attachment
 from app.db.session import get_db
 from app.schemas.support import (
     AdminReplyIn,
     AiToggleIn,
+    BroadcastIn,
+    BroadcastOut,
     ConversationDetailOut,
     ConversationOut,
     MessageOut,
@@ -27,6 +33,70 @@ async def list_conversations(
     access: AccessContext = Depends(get_access_context),
 ):
     return await conversation_service.list_conversations_for_actor(db, access, limit=limit)
+
+
+@router.post("/broadcast", response_model=BroadcastOut)
+async def broadcast_message(
+    payload: BroadcastIn,
+    db: AsyncSession = Depends(get_db),
+    access: AccessContext = Depends(get_access_context),
+):
+    if not access.has_permission("conversations.reply"):
+        raise HTTPException(status_code=403, detail="Ruxsat yo'q")
+
+    settings = get_settings()
+    if not settings.telegram_bot_token:
+        raise HTTPException(status_code=400, detail="Telegram bot token sozlanmagan")
+
+    from sqlalchemy import select
+    from app.db.models import TelegramAccount
+
+    res = await db.execute(
+        select(TelegramAccount.telegram_chat_id)
+        .where(TelegramAccount.employee_id.is_not(None))
+        .distinct()
+    )
+    chat_ids = [cid for (cid,) in res.all() if cid]
+    bot = Bot(settings.telegram_bot_token)
+    sent = 0
+    failed = 0
+    for cid in chat_ids:
+        try:
+            await bot.send_message(chat_id=cid, text=payload.text)
+            sent += 1
+        except Exception:
+            failed += 1
+    return BroadcastOut(total=len(chat_ids), sent=sent, failed=failed)
+
+
+@router.get("/attachments/{attachment_id}")
+async def get_attachment_file(
+    attachment_id: UUID,
+    token: str | None = Query(default=None),
+    db: AsyncSession = Depends(get_db),
+):
+    if not token:
+        raise HTTPException(status_code=401, detail="Token kerak")
+    try:
+        payload = decode_token(token)
+        if payload.get("type") != "access":
+            raise HTTPException(status_code=401, detail="Noto'g'ri token")
+    except Exception:
+        raise HTTPException(status_code=401, detail="Token yaroqsiz")
+
+    att = await db.get(Attachment, attachment_id)
+    if not att:
+        raise HTTPException(status_code=404, detail="Fayl topilmadi")
+
+    file_path = Path(att.storage_key)
+    if not file_path.is_file():
+        raise HTTPException(status_code=404, detail="Fayl diskda topilmadi")
+
+    return FileResponse(
+        path=str(file_path),
+        media_type=att.mime_type or "application/octet-stream",
+        filename=att.original_name or file_path.name,
+    )
 
 
 @router.get("/{conversation_id}", response_model=ConversationDetailOut)
@@ -78,14 +148,25 @@ async def reply_to_conversation(
 
         account = await db.get(TelegramAccount, conversation.telegram_account_id)
         if account:
-            bot = Bot(settings.telegram_bot_token)
-            sent = await bot.send_message(chat_id=account.telegram_chat_id, text=payload.text)
-            message.telegram_message_id = sent.message_id
-            await db.commit()
-            await db.refresh(message)
+            try:
+                bot = Bot(settings.telegram_bot_token)
+                sent = await bot.send_message(chat_id=account.telegram_chat_id, text=payload.text)
+                message.telegram_message_id = sent.message_id
+                await db.commit()
+                await db.refresh(message)
+            except Exception:
+                pass
 
     await conversation_service.publish_message_event(conversation, message)
-    return message
+    return MessageOut(
+        id=message.id,
+        conversation_id=message.conversation_id,
+        sender_type=message.sender_type,
+        content_text=message.content_text,
+        content_type=message.content_type,
+        created_at=message.created_at,
+        attachments=[],
+    )
 
 
 @router.post("/{conversation_id}/ai", response_model=ConversationOut)
