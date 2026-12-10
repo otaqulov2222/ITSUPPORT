@@ -65,7 +65,7 @@ def _is_meta_capability_question(user_text: str) -> bool:
         return False
     meta_markers = (
         "beraolas", "bera ol", "javob bera", "yordam bera", "bilasizmi", "bilasanmi",
-        "qilaolas", "qila ol", "nimalar qila", "nima qila", "nima yordam", "qanday yordam",
+        "qilaolas", "qila ol", "nimalar qila", "nima yordam", "qanday yordam",
         "умеешь", "можете", "можешь", "подскажешь", "что умеешь", "чем поможешь",
         "yordam bera olas", "savollarga javob", "по вопросам", "can you", "do you know",
     )
@@ -144,6 +144,10 @@ def _normalize_vision_note(note: str) -> str:
             "fiskallas",
             "фискального модуля",
             "chekni fiskallas",
+            "подключение к фм",
+            "ошибка фм",
+            "cannot connect card",
+            "65534",
             "b_fiskal",
             "tur_b",
         )
@@ -425,10 +429,24 @@ async def generate_support_reply(
     if image_bytes:
         try:
             vision = get_vision_analyzer()
+            lang_line = (
+                "ЯЗЫК: весь ответ только на русском, без лишнего английского жаргона."
+                if lang == "ru"
+                else "TIL: butun javob o'zbek lotin tilida, ortiqcha inglizcha jargonsiz."
+            )
+            combined_vision_prompt = (
+                f"{build_system_prompt()}\n\n"
+                f"{VISION_PROMPT}\n\n"
+                f"{lang_line}\n"
+                f"Xodim izohi: {user_text or '(izohsiz rasm)'}\n"
+                f"KB (mos bo'lsa):\n{kb[:800]}\n\n"
+                "Endi AYNAN shu rasmga qarab, yuqoridagi formatda (Ko'ringan holat, Sababi, Yechim) "
+                "qisqa, aniq, chuqur va professional javob bering."
+            )
             vres = await vision.analyze_image(
                 image_bytes=image_bytes,
                 mime_type=image_mime or "image/jpeg",
-                prompt=VISION_PROMPT,
+                prompt=combined_vision_prompt,
             )
             await _log_usage(
                 db,
@@ -440,12 +458,23 @@ async def generate_support_reply(
                 output_tokens=vres.output_tokens,
                 latency_ms=vres.latency_ms,
             )
-            vision_note = (
-                "Skrinshot aniq emas / o'qib bo'lmadi. Foydalanuvchidan xato matnini yozishni so'rang."
-                if vres.unclear
-                else vres.description
+            text = (vres.description or "").strip()
+            if vres.unclear or not text:
+                return AIReply(
+                    text=_unclear_reply(lang),
+                    confidence="UNVERIFIED",
+                    model=vres.model,
+                    used_kb=False,
+                    ask_screenshot=True,
+                )
+            reply = AIReply(
+                text=sanitize_plain_language(text),
+                confidence="VERIFIED",
+                model=vres.model,
+                used_kb=bool(articles),
+                ask_screenshot=False,
             )
-            vision_note = _normalize_vision_note(vision_note)
+            return _attach_guide(reply, user_text, lang, extra_context=text)
         except Exception as exc:
             logger.exception("Vision failed")
             await _log_usage(
@@ -460,74 +489,33 @@ async def generate_support_reply(
                 status="error",
                 error=str(exc)[:500],
             )
-            vision_note = (
-                "Skrinshot avtomatik tahlili ishlamadi. "
-                "Foydalanuvchidan ekrandagi xato matnini aniq yozib yuborishni so'rang."
+            return AIReply(
+                text=(
+                    "Rasmni hozir tahlil qilib bo'lmadi. Iltimos, 1 daqiqadan keyin qayta yuboring "
+                    "yoki ekrandagi xato matnini yozib yuboring."
+                ),
+                confidence="UNVERIFIED",
+                model="vision-fallback",
+                ask_screenshot=False,
             )
 
-    # === BOSQICH 1: TASHXIS (qoida + LLM) ===
-    diag = await diagnose_problem(
-        user_text=user_text,
-        vision_note=vision_note,
-        has_image=bool(image_bytes),
-        kb_context=kb,
-    )
-    await _log_usage(
-        db,
-        provider="internal",
-        model=diag.source,
-        capability="diagnosis",
-        conversation_id=conversation_id,
-        input_tokens=0,
-        output_tokens=0,
-        latency_ms=0,
-    )
-
-    # === BOSQICH 2: JAVOB ===
-    ruled = _reply_from_diagnosis(diag, lang)
-    if ruled:
-        if diag.problem_type == "freeze":
-            return _attach_guide(
-                ruled, user_text, lang, extra_context=vision_note or "не отвечает"
-            )
-        if diag.problem_type == "fiscal":
-            return _attach_guide(ruled, user_text, lang, extra_context=vision_note)
-        # smena/unclear — fiskal rasmlarsiz
-        ruled.text = sanitize_plain_language(ruled.text)
-        return ruled
-
-    # Qisman aniq tashxis — LLM ga tashxisni majburan beramiz
-    user_block = user_text.strip() or "(matn yo'q, faqat media)"
-    if vision_note:
-        user_block += f"\n\n[SKRINSHOT TAHLILI]\n{vision_note}"
-
+    # === MATNLI MUROJAAT: 1 ta tezkor LLM chaqiruvi (rate-limitga tushmaslik uchun) ===
+    user_block = user_text.strip() or "(matn yo'q)"
     if lang == "ru":
-        lang_line = "ЯЗЫК: весь ответ только на русском, без английского жаргона."
+        lang_line = "ЯЗЫК: весь ответ только на русском, без лишнего английского жаргона."
     else:
-        lang_line = "TIL: butun javob o'zbek lotin, inglizcha jargon yo'q."
+        lang_line = "TIL: butun javob o'zbek lotin tilida, ortiqcha inglizcha jargonsiz."
 
-    diag_block = (
-        f"TASHXIS (majburiy):\n"
-        f"- tur: {diag.problem_type}\n"
-        f"- qisqa: {diag.summary_uz}\n"
-        f"- dalil: {diag.evidence}\n"
-        f"- ishonch: {diag.confidence}\n"
-        f"- aniqlashtirish kerakmi: {diag.need_clarification}\n"
-        f"- savol: {diag.clarification_question_uz}\n"
-        f"- xavfsiz qadamlar: {diag.safe_first_steps_uz}\n"
-        f"- QILMANG: {diag.do_not}\n"
-    )
-
-    # Faqat oxirgi 4 ta qisqa xabar — eski fiskal spam aralashmasin
+    # Faqat oxirgi 4 ta qisqa xabar — eski suhbat aralashmasin
     messages = [m for m in history[-4:] if m["role"] == "user"][-2:]
     messages.append(
         {
             "role": "user",
             "content": (
-                f"{lang_line}\n{ANSWER_WITH_DIAGNOSIS}\n{diag_block}\n"
+                f"{lang_line}\n"
                 f"Xodim xabari:\n{user_block}\n\n"
-                f"KB (mos bo'lsa):\n{kb}\n\n"
-                "Endi TO'G'RI, qisqa yechim yozing."
+                f"KB (mos bo'lsa foydalaning):\n{kb[:900]}\n\n"
+                "Endi AYNAN shu muammoga mos, qisqa, aniq va professional javob yozing."
             ),
         }
     )
@@ -537,8 +525,8 @@ async def generate_support_reply(
         result = await gen.generate(
             system=build_system_prompt(),
             messages=messages,
-            temperature=0.15,
-            max_tokens=650,
+            temperature=0.2,
+            max_tokens=550,
         )
         await _log_usage(
             db,
@@ -558,22 +546,13 @@ async def generate_support_reply(
             for x in ("skrinshot", "скриншот", "ekran rasm", "расм", "yozib yubor")
         )
         reply = AIReply(
-            text=text,
-            confidence="VERIFIED" if diag.confidence == "high" else "LIKELY",
-            model=f"{result.model}+{diag.source}",
+            text=sanitize_plain_language(text),
+            confidence="LIKELY",
+            model=result.model,
             used_kb=bool(articles),
-            ask_screenshot=(ask_shot or diag.need_clarification) and not already_asked,
+            ask_screenshot=ask_shot and not already_asked,
         )
-        # Guide faqat tashxis turiga mos
-        guide_ctx = vision_note
-        if diag.problem_type == "freeze":
-            guide_ctx = (vision_note or "") + " не отвечает"
-        elif diag.problem_type == "fiscal":
-            guide_ctx = vision_note
-        elif diag.problem_type in {"smena", "unclear"}:
-            reply.text = sanitize_plain_language(reply.text)
-            return reply
-        return _attach_guide(reply, user_text, lang, extra_context=guide_ctx)
+        return _attach_guide(reply, user_text, lang)
     except GroqError as exc:
         logger.error("Groq failed: %s", exc)
         await _log_usage(
@@ -588,13 +567,6 @@ async def generate_support_reply(
             status="error",
             error=str(exc)[:500],
         )
-        # Tashxis qadamlaridan fallback
-        if diag.safe_first_steps_uz:
-            steps = "\n".join(f"{i}. {s}" for i, s in enumerate(diag.safe_first_steps_uz, 1))
-            text = f"Muammo: {diag.summary_uz}\n\n{steps}"
-            if diag.clarification_question_uz:
-                text += f"\n\n{diag.clarification_question_uz}"
-            return AIReply(text=text, confidence="LIKELY", model="diag-fallback", used_kb=True)
         if articles:
             a = articles[0]
             steps = a.steps or []
@@ -602,7 +574,7 @@ async def generate_support_reply(
             text = f"Muammo: {a.problem or a.title}\n{a.solution}\n{step_lines}"
             return AIReply(text=text, confidence="VERIFIED", model="kb-fallback", used_kb=True)
         return AIReply(
-            text="Hozir AI ishlamayapti. /operator yozing" if lang != "ru" else "AI недоступен. /operator",
+            text="Hozir AI band. 1 daqiqadan keyin qayta yozing yoki /operator bosing." if lang != "ru" else "AI временно занят. Повторите через минуту или /operator.",
             confidence="UNVERIFIED",
             model="fallback",
         )

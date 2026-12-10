@@ -5,9 +5,9 @@ services:
       POSTGRES_DB: pharmacy_ai
       POSTGRES_USER: pharmacy
       POSTGRES_PASSWORD: pharmacy
-    # Hostdagi Windows PostgreSQL 5432 ni egallagan — Docker 5433
+    # Hostdagi boshqa PostgreSQL konteynerlari 5432/5433 ni egallagan — Docker 5435
     ports:
-      - "5433:5432"
+      - "5435:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -19,7 +19,7 @@ services:
   redis:
     image: redis:7-alpine
     ports:
-      - "6379:6379"
+      - "6381:6379"
     volumes:
       - redis_data:/data
     healthcheck:
@@ -48,7 +48,6 @@ services:
     volumes:
       - ./backend:/app
       - ./data/uploads:/data/uploads
-      - ./lokatsiyalar.txt:/app/data/lokatsiyalar.txt:ro
     command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
 
   bot:
@@ -71,7 +70,6 @@ services:
     volumes:
       - ./backend:/app
       - ./data/uploads:/data/uploads
-      - ./lokatsiyalar.txt:/app/data/lokatsiyalar.txt:ro
     command: python -m app.bot.runner
 
 volumes:

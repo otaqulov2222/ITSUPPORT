@@ -89,7 +89,10 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
         if account.registration_state == "VERIFIED" and account.employee_id:
             await update.message.reply_text(
-                "Xush kelibsiz! Muammoingizni yozing yoki rasm yuboring.",
+                "Xush kelibsiz! 👋\n\n"
+                "Muammoni aniq tarzda matn ko'rinishida yozing yoki tiniq bo'lgan rasmni tashlang "
+                "(rasmda muammo aniq ko'ringan bo'lsin).\n"
+                "Rasmni muammoning izohi bilan birga yuborishingiz ham mumkin.",
                 reply_markup=ReplyKeyboardRemove(),
             )
         else:
@@ -146,7 +149,10 @@ async def handle_contact(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
             await db.commit()
             if state == "VERIFIED" and employee:
                 await update.message.reply_text(
-                    f"Xush kelibsiz, {employee.full_name}!\nEndi muammoingizni yozishingiz mumkin.",
+                    f"Xush kelibsiz, {employee.full_name}! 👋\n\n"
+                    "Muammoni aniq tarzda matn ko'rinishida yozing yoki tiniq bo'lgan rasmni tashlang "
+                    "(rasmda muammo aniq ko'ringan bo'lsin).\n"
+                    "Rasmni muammoning izohi bilan birga yuborishingiz ham mumkin.",
                     reply_markup=ReplyKeyboardRemove(),
                 )
             else:
@@ -212,13 +218,18 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         if account.registration_state == "AWAITING_NAME":
             try:
                 await conversation_service.complete_name_registration(db, account, text)
+                from app.db.models import Branch
+
+                branches = (
+                    await db.execute(select(Branch).order_by(Branch.code.asc()))
+                ).scalars().all()
                 await db.commit()
                 await update.message.reply_text(
-                    "Filialingizni yozing:\n"
+                    "Filialingizni pastdagi ro'yxatdan tanlang yoki yozing:\n"
                     "• raqam: masalan `22`\n"
                     "• yoki nomi: masalan `Чилонзор`\n\n"
-                    "Укажите филиал: номер (например 22) или название.",
-                    reply_markup=ReplyKeyboardRemove(),
+                    "Выберите филиал из списка ниже или введите номер/название.",
+                    reply_markup=_branch_keyboard(branches),
                 )
             except Exception as exc:
                 await db.rollback()
@@ -241,7 +252,9 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
                 await update.message.reply_text(
                     f"✅ Ro'yxatdan o'tdingiz: {employee.full_name}\n"
                     f"Filial: {branch.code if branch else ''} — {branch.name if branch else ''}\n\n"
-                    "Endi FOM / kassa / printer muammoingizni yozing yoki skrinshot yuboring.",
+                    "Endi muammoni aniq tarzda matn ko'rinishida yozing yoki tiniq bo'lgan rasmni tashlang "
+                    "(rasmda muammo aniq ko'ringan bo'lsin).\n"
+                    "Rasmni muammoning izohi bilan birga yuborishingiz ham mumkin.",
                     reply_markup=ReplyKeyboardRemove(),
                 )
             except Exception as exc:

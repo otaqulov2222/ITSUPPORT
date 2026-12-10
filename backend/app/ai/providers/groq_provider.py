@@ -97,8 +97,8 @@ class GroqVisionAnalyzer(VisionAnalyzer):
         data_url = f"data:{mime_type};base64,{b64}"
         payload: dict[str, Any] = {
             "model": self.model,
-            "temperature": 0.1,
-            "max_tokens": 700,
+            "temperature": 0.15,
+            "max_tokens": 800,
             "messages": [
                 {
                     "role": "user",
@@ -124,7 +124,10 @@ class GroqVisionAnalyzer(VisionAnalyzer):
             raise GroqError(f"Groq vision error {response.status_code}: {response.text[:400]}")
 
         data = response.json()
-        text = data["choices"][0]["message"]["content"].strip()
+        msg = data["choices"][0]["message"]
+        text = (msg.get("content") or "").strip()
+        if not text:
+            text = (msg.get("reasoning") or "").strip()
         unclear = any(
             marker in text.lower()
             for marker in ("aniq emas", "ko'rinmayapti", "unclear", "cannot read", "o'qib bo'lmadi")

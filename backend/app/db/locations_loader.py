@@ -35,7 +35,7 @@ class LocationRow:
 
 def find_locations_file() -> Path | None:
     for path in LOCATION_CANDIDATES:
-        if path.exists():
+        if path.is_file():
             return path
     return None
 
