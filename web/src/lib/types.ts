@@ -211,6 +211,16 @@ export interface GeminiLimitsResponse {
   note: string;
 }
 
+export interface AiActivityEvent {
+  id: string;
+  created_at: string;
+  provider: string;
+  model: string;
+  capability: string;
+  status: string;
+  latency_ms: number;
+}
+
 export interface AiStatusResponse {
   bot: {
     status: "active" | "degraded" | "idle";
@@ -222,6 +232,7 @@ export interface AiStatusResponse {
     playbook_rules_count: number;
   };
   providers: AiProviderStatus[];
+  recent_activity?: AiActivityEvent[];
   incidents: AiIncident[];
 }
 

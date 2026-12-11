@@ -15,6 +15,7 @@ from app.ai.providers.cloudflare_provider import estimate_neurons
 from app.api.deps import get_access_context, require_permission
 from app.core.config import get_settings
 from app.db.models.knowledge import AiUsageLog
+from app.db.models.support import Message
 from app.db.session import get_db
 from app.domain.enums import PermissionCode
 from app.schemas.support import StatsOverviewOut
@@ -406,6 +407,49 @@ async def ai_status(
         default=None,
     )
 
+    # Oxirgi real AI va Telegram faoliyat hodisalari (3D ofis sinxronizatsiyasi uchun)
+    recent_logs = (
+        await db.execute(
+            select(AiUsageLog).order_by(desc(AiUsageLog.created_at)).limit(8)
+        )
+    ).scalars().all()
+    recent_direct = (
+        await db.execute(
+            select(Message)
+            .where(
+                Message.sender_type == "AI",
+                Message.ai_model.in_(["verified-rule-direct", "smalltalk-direct", "meta-direct"]),
+            )
+            .order_by(desc(Message.created_at))
+            .limit(4)
+        )
+    ).scalars().all()
+    recent_activity = [
+        {
+            "id": f"log:{row.id}",
+            "created_at": row.created_at.isoformat(),
+            "provider": row.provider,
+            "model": row.model,
+            "capability": row.capability,
+            "status": row.status,
+            "latency_ms": row.latency_ms,
+        }
+        for row in recent_logs
+    ] + [
+        {
+            "id": f"msg:{msg.id}",
+            "created_at": msg.created_at.isoformat(),
+            "provider": "katalog",
+            "model": msg.ai_model or "verified-rule-direct",
+            "capability": "text",
+            "status": "ok",
+            "latency_ms": 0,
+        }
+        for msg in recent_direct
+    ]
+    recent_activity.sort(key=lambda x: x["created_at"], reverse=True)
+    recent_activity = recent_activity[:10]
+
     if active_ai_count >= 1:
         bot_status = "active"
     elif total_errs_today > 0:
@@ -424,6 +468,7 @@ async def ai_status(
             "playbook_rules_count": len(playbook._entries()),
         },
         "providers": providers,
+        "recent_activity": recent_activity,
         "incidents": [
             {
                 "id": str(inc.id),

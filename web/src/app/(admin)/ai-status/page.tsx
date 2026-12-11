@@ -5,6 +5,7 @@ import { api } from "@/lib/api";
 import type { AiProviderStatus, AiStatusResponse } from "@/lib/types";
 import { Spinner } from "@/components/ui";
 import GeminiRateLimits from "@/components/GeminiRateLimits";
+import AiWorkshopScene, { type DemoFlow } from "@/components/AiWorkshopScene";
 
 function fmtNum(n: number): string {
   return new Intl.NumberFormat("uz-UZ").format(Math.round(n));
@@ -247,12 +248,23 @@ function LimitBlock({ p, t }: { p: AiProviderStatus; t: (typeof THEME)[string] }
   );
 }
 
-function ProviderRobotCard({ p }: { p: AiProviderStatus }) {
+function ProviderRobotCard({
+  p,
+  highlighted,
+}: {
+  p: AiProviderStatus;
+  highlighted?: boolean;
+}) {
   const t = THEME[p.id] || THEME.gemini;
 
   return (
     <div
-      className={`group relative flex flex-col justify-between overflow-hidden rounded-2xl border bg-white shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:shadow-xl ${t.ring}`}
+      id={`provider-${p.id}`}
+      className={`group relative flex flex-col justify-between overflow-hidden rounded-2xl border bg-white shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:shadow-xl ${
+        highlighted
+          ? "border-[#662D91] ring-4 ring-[#662D91]/15 shadow-lg"
+          : t.ring
+      }`}
     >
       <div className={`h-1.5 w-full bg-gradient-to-r ${t.topBar}`} />
 
@@ -332,6 +344,8 @@ export default function AiStatusPage() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [flowMode, setFlowMode] = useState<DemoFlow>("auto");
 
   const load = useCallback(async (manual = false) => {
     if (manual) setRefreshing(true);
@@ -349,7 +363,7 @@ export default function AiStatusPage() {
 
   useEffect(() => {
     load();
-    const id = setInterval(() => load(false), 15000);
+    const id = setInterval(() => load(false), 4000);
     return () => clearInterval(id);
   }, [load]);
 
@@ -369,7 +383,7 @@ export default function AiStatusPage() {
     );
   }
 
-  const { bot, providers, incidents } = data;
+  const { bot, providers, recent_activity, incidents } = data;
 
   return (
     <div className="space-y-6">
@@ -399,7 +413,7 @@ export default function AiStatusPage() {
                 : "Bot kutish rejimida"}
             </h1>
             <p className="text-sm text-purple-200/85">
-              Oxirgi javob: <b className="text-white">{fmtTime(bot.last_activity_at)}</b> • Har 15
+              Oxirgi javob: <b className="text-white">{fmtTime(bot.last_activity_at)}</b> • Har 4
               soniyada avtomatik yangilanadi
             </p>
           </div>
@@ -450,8 +464,31 @@ export default function AiStatusPage() {
         </div>
       </div>
 
+      <AiWorkshopScene
+        botStatus={bot.status}
+        playbookRulesCount={bot.playbook_rules_count}
+        totalRequestsToday={bot.total_requests_today}
+        lastActivityAt={bot.last_activity_at}
+        providers={providers}
+        recentActivity={recent_activity}
+        selectedId={selectedId}
+        flowMode={flowMode}
+        onFlowModeChange={setFlowMode}
+        onSelectProvider={(id) => {
+          setSelectedId((prev) => (prev === id ? null : id));
+          const el = document.getElementById(`provider-${id}`);
+          el?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        }}
+      />
+
       <div className="grid gap-3 md:grid-cols-2">
-        <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-slate-200/80 bg-white px-4 py-3 text-xs shadow-sm">
+        <button
+          type="button"
+          onClick={() => setFlowMode((m) => (m === "vision" ? "auto" : "vision"))}
+          className={`flex flex-wrap items-center gap-2 rounded-2xl border bg-white px-4 py-3 text-left text-xs shadow-sm transition hover:border-sky-300 ${
+            flowMode === "vision" ? "border-sky-400 ring-2 ring-sky-200" : "border-slate-200/80"
+          }`}
+        >
           <span className="font-bold text-slate-800">📷 Rasm oqimi:</span>
           <span className="rounded-lg bg-sky-50 px-2.5 py-1 font-semibold text-sky-700 ring-1 ring-sky-200">
             1. Gemini AI (asosiy)
@@ -460,8 +497,14 @@ export default function AiStatusPage() {
           <span className="rounded-lg bg-orange-50 px-2.5 py-1 font-semibold text-orange-700 ring-1 ring-orange-200">
             2. Groq AI (zaxira)
           </span>
-        </div>
-        <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-slate-200/80 bg-white px-4 py-3 text-xs shadow-sm">
+        </button>
+        <button
+          type="button"
+          onClick={() => setFlowMode((m) => (m === "text" ? "auto" : "text"))}
+          className={`flex flex-wrap items-center gap-2 rounded-2xl border bg-white px-4 py-3 text-left text-xs shadow-sm transition hover:border-purple-300 ${
+            flowMode === "text" ? "border-purple-400 ring-2 ring-purple-200" : "border-slate-200/80"
+          }`}
+        >
           <span className="font-bold text-slate-800">💬 Matn oqimi:</span>
           <span className="rounded-lg bg-emerald-50 px-2.5 py-1 font-semibold text-emerald-700 ring-1 ring-emerald-200">
             1. Katalog ({bot.playbook_rules_count} qoida, 0 token)
@@ -478,21 +521,21 @@ export default function AiStatusPage() {
           <span className="rounded-lg bg-amber-50 px-2.5 py-1 font-semibold text-amber-800 ring-1 ring-amber-200">
             4. Cloudflare AI
           </span>
-        </div>
+        </button>
       </div>
 
       <div>
-        <div className="mb-3 flex items-center justify-between">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-base font-bold text-slate-900">
             Ulangan AI provayderlar va haqiqiy limitlar
           </h2>
           <span className="text-xs text-slate-500">
-            Limit faqat rasmiy manbadan yoki provayder xabaridan olinadi; topilmasa «noma'lum» deb ko'rsatiladi
+            Limit faqat rasmiy manbadan yoki provayder xabaridan olinadi; topilmasa «noma&apos;lum» deb ko&apos;rsatiladi
           </span>
         </div>
-        <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-3">
+        <div className="grid gap-5 md:grid-cols-2 2xl:grid-cols-4">
           {providers.map((p) => (
-            <ProviderRobotCard key={p.id} p={p} />
+            <ProviderRobotCard key={p.id} p={p} highlighted={selectedId === p.id} />
           ))}
         </div>
       </div>
