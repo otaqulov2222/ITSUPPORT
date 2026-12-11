@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from sqlalchemy import or_, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models.knowledge import KnowledgeArticle
@@ -24,7 +24,6 @@ async def retrieve_articles(db: AsyncSession, query: str, limit: int = 3) -> lis
     if not q:
         return []
 
-    tokens = list(_tokens(q))[:8]
     stmt = select(KnowledgeArticle).where(
         KnowledgeArticle.deleted_at.is_(None),
         KnowledgeArticle.status == "APPROVED",

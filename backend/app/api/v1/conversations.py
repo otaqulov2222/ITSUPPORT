@@ -1,15 +1,17 @@
+import logging
 from pathlib import Path
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import FileResponse
+from fastapi.security import HTTPAuthorizationCredentials
 from sqlalchemy.ext.asyncio import AsyncSession
 from telegram import Bot
 
-from app.api.deps import get_access_context
+from app.api.deps import bearer_scheme, get_access_context
 from app.core.config import get_settings
 from app.core.security import decode_token
-from app.db.models import Attachment
+from app.db.models import Attachment, Message, User
 from app.db.session import get_db
 from app.schemas.support import (
     AdminReplyIn,
@@ -21,8 +23,9 @@ from app.schemas.support import (
     MessageOut,
 )
 from app.services import conversation as conversation_service
-from app.services.rbac import AccessContext
+from app.services.rbac import AccessContext, load_access_context
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/conversations", tags=["conversations"])
 
 
@@ -73,20 +76,37 @@ async def broadcast_message(
 async def get_attachment_file(
     attachment_id: UUID,
     token: str | None = Query(default=None),
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
     db: AsyncSession = Depends(get_db),
 ):
-    if not token:
+    raw_token = (credentials.credentials if credentials else None) or token
+    if not raw_token:
         raise HTTPException(status_code=401, detail="Token kerak")
     try:
-        payload = decode_token(token)
+        payload = decode_token(raw_token)
         if payload.get("type") != "access":
             raise HTTPException(status_code=401, detail="Noto'g'ri token")
+        user_id = UUID(payload["sub"])
+    except HTTPException:
+        raise
     except Exception:
         raise HTTPException(status_code=401, detail="Token yaroqsiz")
+
+    user = await db.get(User, user_id)
+    if not user or user.deleted_at is not None or not user.is_active:
+        raise HTTPException(status_code=401, detail="Foydalanuvchi topilmadi")
+    access = await load_access_context(db, user)
+    if not access.has_permission("conversations.read"):
+        raise HTTPException(status_code=403, detail="Ruxsat yo'q")
 
     att = await db.get(Attachment, attachment_id)
     if not att:
         raise HTTPException(status_code=404, detail="Fayl topilmadi")
+
+    msg = await db.get(Message, att.message_id)
+    if not msg:
+        raise HTTPException(status_code=404, detail="Fayl topilmadi")
+    await conversation_service.get_conversation_for_actor(db, msg.conversation_id, access)
 
     file_path = Path(att.storage_key)
     if not file_path.is_file():
@@ -133,7 +153,7 @@ async def reply_to_conversation(
         content_text=payload.text,
         content_type="TEXT",
         sender_user_id=access.user.id,
-        idempotency_key=payload.idempotency_key or f"admin:{conversation_id}:{payload.text[:32]}",
+        idempotency_key=payload.idempotency_key or f"admin:{conversation_id}:{uuid4()}",
     )
 
     # Pause AI on human reply by default
@@ -155,7 +175,7 @@ async def reply_to_conversation(
                 await db.commit()
                 await db.refresh(message)
             except Exception:
-                pass
+                logger.warning("Admin javobini Telegramga yuborib bo'lmadi: conv=%s", conversation_id, exc_info=True)
 
     await conversation_service.publish_message_event(conversation, message)
     return MessageOut(

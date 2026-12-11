@@ -1,0 +1,278 @@
+{
+  "_help": "Tasdiqlangan muammo -> javob bazasi. Tuzilishi uchun app/ai/playbook.py ga qarang. Yangi holat = yangi yozuv (entries ichida). Tartib muhim: birinchi mos yozuv tanlanadi.",
+  "entries": [
+    {
+      "id": "chasy_off",
+      "code": "CHASY_OFF",
+      "cue": "Контроль ☐ Часы (галочки нет)",
+      "vision_hint": "«Контроль» oynasida «Часы» yonidagi katakcha BO'SH (galochka yo'q)",
+      "match": [
+        {
+          "all": [
+            {
+              "re": "контроль|kontrol"
+            },
+            {
+              "re": "☐\\s*(?:часы|soat)|(?:часы|soat)[^.\\n«]{0,25}(?:yo['‘’`]?q|нет|без галоч|unchecked|bo['‘’`]?sh)"
+            }
+          ]
+        }
+      ],
+      "answer_uz": "🔍 Muammo: «Контроль» oynasida «Часы» da galochka yo'q — bu kompyuter vaqti noto'g'ri ekanini yoki internet ishlamayotganini bildiradi.\n\n✅ Yechim:\n1. Kompyuterda ko'rinib turgan soatni telefoningizdagi soat bilan solishtirib, to'g'riligini tekshiring.\n2. Wi-Fi router chiroqlarini tekshiring: hammasi yashil yonayotgan bo'lsa — routerni o'chirib (tokdan uzib), 5 daqiqadan keyin qayta yoqing.\n3. Agar routerda qizil chiroq yongan bo'lsa — internet ko'chadan uzilgan bo'ladi, tizim administratoriga murojaat qiling.\n4. Shundan so'ng «Обновить» tugmasini bosing.",
+      "answer_ru": "🔍 Muammo: В окне «Контроль» нет галочки напротив «Часы» — это означает, что на компьютере сбито время или нет интернета.\n\n✅ Решение:\n1. Сверьте время на компьютере с временем на телефоне — убедитесь, что дата и время правильные.\n2. Проверьте лампочки на Wi-Fi роутере: если все горят зелёным — выключите роутер из розетки, подождите 5 минут и включите снова.\n3. Если на роутере горит красная лампочка — интернет отключён со стороны провайдера, обратитесь к системному администратору.\n4. После этого нажмите кнопку «Обновить»."
+    },
+    {
+      "id": "session_lost",
+      "code": "SESSION_LOST",
+      "cue": "Ошибка аутентификации",
+      "vision_hint": "«Ошибка аутентификации» yoki «Ошибка аунтификации»",
+      "match": [
+        "аутентификац",
+        "аунтификац",
+        "перезапустите программу"
+      ],
+      "answer_uz": "🔍 Muammo: F-Kassa dasturida sessiya uzilgan («Ошибка аутентификации»).\n\n✅ Yechim:\n1. Xato oynasidagi «X» (yoki «OK») tugmasini bosib oynani yoping.\n2. F-Kassa dasturini to'liq yoping (tepa o'ngdagi «X» orqali).\n3. F-Kassa dasturini qayta ochib, chekni qaytadan chiqarib ko'ring."
+    },
+    {
+      "id": "fm_off",
+      "code": "FM_OFF",
+      "cue": "Контроль ☐ Подключение к ФМ (галочки нет)",
+      "vision_hint": "«Контроль» oynasida «Подключение к ФМ» yonidagi katakcha BO'SH (galochka yo'q)",
+      "match": [
+        {
+          "re": "☐\\s*подключение к фм|подключение к фм[^.\\n«]{0,25}(?:yo['‘’`]?q|нет|без галоч|unchecked|bo['‘’`]?sh)"
+        },
+        "проверьте подключение фискального",
+        "cannot connect card",
+        "фискального модуля",
+        "fiskal modul ulanish"
+      ],
+      "answer_uz": "🔍 Muammo: Fiskal modul (MCR3500) kompyuterga ulanmagan.\n\n✅ Yechim:\n1. Xato oynasidagi «OK» tugmasini bosing (agar «Контроль» oynasi bo'lsa — «Подключение к ФМ» da galochka yo'qligini tekshiring).\n2. F-Kassa dasturini to'liq yopib, qayta oching.\n3. Qora rangli fiskal modul (fleshka, MCR3500) USB ulanishini tekshiring: chiqarib, 10 soniya kutib, qaytadan mahkam tiqing.\n4. «Контроль» oynasida bo'lsa «Обновить» tugmasini bosing; kassa oynasida bo'lsa chekni qayta chiqarib ko'ring."
+    },
+    {
+      "id": "socket_10061",
+      "code": "SOCKET_10061",
+      "cue": "Socket Error # 10061 Connection refused",
+      "vision_hint": "«Socket Error # 10061» yoki «Connection refused» yozuvi",
+      "match": [
+        "10061",
+        "connection refused"
+      ],
+      "answer_uz": "🔍 Muammo: Fiskal modul dasturi (lokal xizmat) ishlamayapti (Socket Error # 10061).\n\n✅ Yechim:\n1. «Обновить» tugmasini bosing.\n2. Xato qayta chiqsa, F-Kassa dasturini to'liq yopib qayta oching.\n3. Yana chiqsa, kompyuterni qayta yoqing va tizim administratoriga murojaat qiling."
+    },
+    {
+      "id": "print_queue",
+      "code": "PRINT_QUEUE",
+      "cue": "Проблема с принтером",
+      "vision_hint": "«Проблема с принтером» (F-Kassa oynasi) yoki chop etish navbatida qotib qolgan zadacha",
+      "match": [
+        {
+          "fn": "print_queue_issue"
+        }
+      ],
+      "answer_uz": "Chek printerida chop etish navbatida qotib qolgan ish (zadacha) bo'lishi mumkin, shu sabab yangi chek chiqmayapti.\n\nNavbatni tozalash:\n1) «Пуск» (Boshlash) tugmasini bosib «Панель управления» (Boshqaruv paneli) ni oching.\n2) «Просмотр устройств и принтеров» (Qurilma va printerlarni ko'rish) ni bosing.\n3) Ro'yxatdan XP-58 printerni toping.\n4) XP-58 ustiga sichqonchaning O'NG tugmasi bilan bosing.\n5) «Просмотр очереди печати» (Chop etish navbatini ko'rish) ni tanlang.\n6) Ochilgan oynaning yuqorisidagi «Принтер» menyusini bosing.\n7) «Очистить очередь печати» (Chop etish navbatini tozalash) ni bosing. Tasdiqlash so'ralsa — «Да» (Ha) ni bosing.\n8) Navbat bo'shagach oynani yoping. F-Kassa dagi «Проблема с принтером» oynasida «OK» ni bosing va chekni qayta chiqaring.\n\nMuhim: bu faqat shu printerning navbatini tozalaydi. Kompyuterni qayta yoqish shart emas.\nChek baribir chiqmasa — printer yoqilganini, kabeli ulanganini va qog'ozi borligini tekshiring. Yana muammo bo'lsa, oynaning ekran rasmini yuboring yoki operatorga yozing.",
+      "answer_ru": "Похоже, в очереди печати чекового принтера застряло задание, поэтому новый чек не печатается.\n\nОчистка очереди:\n1) Нажмите «Пуск» и откройте «Панель управления».\n2) Нажмите «Просмотр устройств и принтеров».\n3) Найдите в списке принтер XP-58.\n4) Нажмите на XP-58 правой кнопкой мыши.\n5) Выберите «Просмотр очереди печати».\n6) В открывшемся окне нажмите меню «Принтер».\n7) Нажмите «Очистить очередь печати» и подтвердите, если попросит.\n8) Закройте окно очереди. В окне F-Kassa «Проблема с принтером» нажмите «OK» и повторите печать чека.\n\nВажно: это очищает только очередь этого принтера. Компьютер и программу перезагружать не нужно.\nЕсли чек всё равно не печатается — проверьте, включён ли принтер, подключён ли кабель и есть ли бумага. Если не помогло, отправьте скриншот окна или напишите оператору."
+    },
+    {
+      "id": "chek_not_fiskal",
+      "code": "CHEK_NOT_FISKAL",
+      "cue": "Чек не фискализирован",
+      "vision_hint": "«Чек не фискализирован»",
+      "match": [
+        "чек не фискализирован",
+        "chek ne fiskaliz"
+      ],
+      "answer_uz": "🔍 Muammo: F-Kassa oynasida «Чек не фискализирован» xatosi chiqqan.\n\n✅ Yechim:\n1. Xato oynasidagi «OK» tugmasini bosing.\n2. Klaviaturadan «ESC» tugmasini bosing — tepadagi pushti qator oq rangga o'zgarishi kerak.\n3. Shundan so'ng chekni qayta chiqarib, «Enter» tugmasini bosing."
+    },
+    {
+      "id": "rashod_green",
+      "code": "RASHOD_GREEN",
+      "cue": "Расход зеленая строка внизу",
+      "vision_hint": "«Расход» oynasida jadval pastida TO'Q YASHIL qator (yopilmagan chek)",
+      "match": [
+        "yashil qator",
+        "яшил қатор",
+        "яшил катор",
+        {
+          "all": [
+            "расход",
+            {
+              "re": "yashil|зелён|зелен"
+            }
+          ]
+        }
+      ],
+      "answer_uz": "🔍 Muammo: «Расход» oynasida yopilmagan (qulflangan) yashil chek qatori qolib ketgan.\n\n✅ Yechim:\n1. F-Kassa dasturida yuqori bo'limlardan «Чеки» (Cheki) ga kiring.\n2. «Восстановление» (vostanovleniya) qiling.\n3. Ushbu dorining chekini qaytadan chiqaring."
+    },
+    {
+      "id": "qarz_abonent",
+      "code": "QARZ_ABONENT",
+      "cue": "У вас имеется долг по Абонентской плате",
+      "vision_hint": "«У вас имеется долг по Абонентской плате» yoki «Qarz Abonent to'lovi» oynasi",
+      "match": [
+        "abonent to",
+        "qarz abonent",
+        "qarzingiz bor",
+        "qarzni to",
+        "абонентск",
+        "долг по абонент",
+        "оплаты задолжен",
+        "задолженност",
+        "проверить оплату",
+        {
+          "all": [
+            "абонент",
+            "долг"
+          ]
+        },
+        {
+          "all": [
+            "абонент",
+            "qarz"
+          ]
+        },
+        {
+          "all": [
+            "abonent",
+            "qarz"
+          ]
+        },
+        {
+          "all": [
+            "abonent",
+            "долг"
+          ]
+        }
+      ],
+      "answer_uz": "🔍 Muammo: Abonent to'lovi bo'yicha qarz oynasi chiqqan.\n\n✅ Yechim:\n1. Oynadagi «Проверить оплату» tugmasini bosing.\n2. «Всё оплачено» chiqqandan keyin «OK» tugmasini bosing.\n3. So'ngra «Продолжить» tugmasini bosing."
+    },
+    {
+      "id": "arg_invalid",
+      "code": "ARG_INVALID",
+      "cue": "Аргументы имеют неверный тип, выходят за пределы допустимого диапазона или вступают в конфликт друг с другом",
+      "vision_hint": "«Аргументы имеют неверный тип, выходят за пределы допустимого диапазона или вступают в конфликт друг с другом» (F-Kassa kichik oynasi)",
+      "match": [
+        "аргументы имеют неверный тип",
+        "выходят за пределы допустимого диапазона"
+      ],
+      "answer_uz": "🔍 Muammo: F-Kassa sozlamalarida xatolik chiqqan.\n\n✅ Yechim:\n1. Xato oynasidagi «OK» tugmasini bosing.\n2. F-Kassa dasturining tepa qatoridan «Настройки» ni bosing.\n3. «Сброс настройки» ni bosing va «Yes» tugmasini bosing.\n4. F-Kassa dasturiga qaytadan kiring."
+    },
+    {
+      "id": "markirovka",
+      "code": "MARKIROVKA",
+      "cue": "Данный код маркировки выведен из оборота",
+      "vision_hint": "«Данный код маркировки выведен из оборота»",
+      "match": [
+        "выведен из оборота",
+        "проверки маркировки",
+        "markirovkani tekshirish",
+        "hisobdan chiqarilgan"
+      ],
+      "answer_uz": "🔍 Muammo: Dori markirovka kodi hisobdan chiqarilgan.\n\n✅ Yechim:\n1. Ushbu dorining ustiga sichqonchani (mishkani) olib borib, o'ng tugmasini bosing.\n2. «Добавить ИКПУ» bo'limiga kiring.\n3. «OK» tugmasini bosib, kerakli IKPU ni tanlang."
+    },
+    {
+      "id": "skaner",
+      "code": "SKANER",
+      "cue": "Не удается подключить сканер штрихкода",
+      "vision_hint": "«Не удается подключить сканер штрихкода»",
+      "match": [
+        "не удается подключить сканер",
+        "не удаётся подключить сканер",
+        "подключить сканер штрихкод",
+        "skanerini ulab bo'lmadi",
+        "skanerini ulab bolmadi"
+      ],
+      "answer_uz": "🔍 Muammo: F-Kassa shtrix-kod skanerini ulay olmayapti.\n\n✅ Yechim:\n1. Xato oynasidagi «OK» tugmasini bosing.\n2. Skaner yoniq turganligini va kompyuterga ulanganligini tekshiring.\n3. Agar skaner yoniq turgan bo'lsa — pastdagi Telegram yoki telefon orqali tizim administratoriga murojaat qiling."
+    },
+    {
+      "id": "pc_shutdown",
+      "match": [
+        "oz ozidan ochib",
+        "o'z-o'zidan o'chib",
+        "o'zidan o'chib",
+        "ozidan ochib",
+        "kompyuter ochib qol",
+        "kompyuter o'chib qol",
+        "сам выключается",
+        "сама выключается"
+      ],
+      "answer_uz": "🔍 Muammo: Kompyuter o'z-o'zidan o'chib qolayapti yoki qayta yonyapti.\n\n✅ Yechim:\n1. Kompyuterning elektr simi, rozetka va uzaytirgich (pilot/UPS) mahkam ulanganligini tekshiring.\n2. Kompyuter (protsessor bloki) haddan tashqari qizib ketmayotganini va ventilyatsiya teshiklari to'silmaganligini tekshiring.\n3. Agar yana o'z-o'zidan o'chib qolsa, tizim administratoriga murojaat qiling (quvvat bloki yoki sovutish tizimini tekshirish kerak)."
+    },
+    {
+      "id": "empty_grid",
+      "code": "EMPTY_GRID",
+      "cue": "F-Kassa: pastki dorilar ro'yxati va qidiruv paneli yo'q",
+      "vision_hint": "F-Kassa asosiy oynasi, xato oynasi YO'Q, lekin pastki dorilar ro'yxati va qidiruv paneli yo'qolgan (bo'sh oq jadval ekranni egallagan)",
+      "match": [
+        "qidiruv paneli yo'q",
+        "панель поиска пропал",
+        "поисковая панель пропал",
+        "панель поиска исчез"
+      ],
+      "answer_uz": "🔍 Muammo: F-Kassa asosiy oynasida dorilar ro'yxati va qidiruv paneli yo'qolib qolgan (bo'sh jadval ekranni egallagan).\n\n✅ Yechim:\n1. F-Kassa dasturining tepa qatoridan «Настройки» ni bosing.\n2. «Сброс настройки» ni bosing va «Yes» tugmasini bosing.\n3. F-Kassa dasturiga qaytadan kiring.",
+      "answer_ru": "🔍 Проблема: в F-Kassa пропали список лекарств и панель поиска (пустая таблица занимает весь экран).\n\n✅ Решение:\n1. В верхней строке F-Kassa нажмите «Настройки».\n2. Нажмите «Сброс настройки» и «Yes».\n3. Войдите в F-Kassa заново."
+    },
+    {
+      "id": "router",
+      "code": "ROUTER",
+      "cue": "Router (modem) chiroqlari, internet",
+      "vision_hint": "ROUTER yoki MODEM (chiroqlar: POWER, PON, LOS, TEL, WLAN, WPS va h.k.) — internet holati",
+      "match": [
+        "router",
+        "роутер",
+        "modem",
+        "модем",
+        "wi-fi",
+        "wifi",
+        "вай-фай",
+        "вайфай",
+        "интернет",
+        "internet"
+      ],
+      "answer_uz": "🔍 Muammo: Router (modem) yoki internet bilan bog'liq muammo.\n\n✅ Yechim:\n1. Chiroqlarni tekshiring. Qizil chiroq yongan bo'lsa — internet ko'chadan uzilgan bo'ladi, tizim administratoriga murojaat qiling. Hammasi yashil va doimiy yonsa — 2-bandga o'ting («Chiroqlar yashil yonmoqda, qizil chiroq yo'q»).\n2. Chiroqlar yashil bo'lsa — routerni elektr tokidan (rozetkadan) uzing va 5 daqiqa kuting.\n3. Routerni qayta ulang va 2–3 daqiqa kutib, chiroqlar yonishini kuzating. Hali ham internet ishlamasa — tizim administratoriga murojaat qiling.",
+      "answer_ru": "🔍 Проблема: роутер (модем) или интернет.\n\n✅ Решение:\n1. Проверьте лампочки. Если горит красная — интернет отключён со стороны провайдера, обратитесь к системному администратору. Если все горят зелёным и постоянно — переходите к пункту 2 (лампочки зелёные, красной нет).\n2. Если лампочки зелёные — выключите роутер из розетки и подождите 5 минут.\n3. Включите роутер обратно, подождите 2–3 минуты и следите за лампочками. Если интернет всё ещё не работает — обратитесь к системному администратору."
+    },
+    {
+      "id": "keyboard_usb",
+      "match": [
+        "klaviatura ishlamay",
+        "klaviatura ishlamayapti",
+        "sichqon ishlamay",
+        "sichqoncha ishlamay",
+        "usb ishlamay",
+        "клавиатура не работ",
+        "клавиатура не раб",
+        "мышь не работ",
+        "мышка не работ"
+      ],
+      "answer_uz": "🔍 Muammo: Klaviatura, sichqoncha yoki USB qurilma ishlamayapti.\n\n✅ Yechim:\n1. USB kabelni chiqarib, boshqa USB uyaga ulab ko'ring.\n2. Simsiz bo'lsa — batareyasini tekshiring.\n3. Kompyuterni qayta yoqing.",
+      "answer_ru": "🔍 Проблема: не работает клавиатура, мышь или USB-устройство.\n\n✅ Решение:\n1. Выньте USB-кабель и подключите его в другой USB-порт.\n2. Если устройство беспроводное — проверьте батарейки.\n3. Перезагрузите компьютер."
+    },
+    {
+      "id": "black_screen",
+      "match": [
+        "kompyuter yonmayapti",
+        "kompyuter yonmaydi",
+        "ekran qora",
+        "ekran o'chib qolgan",
+        "компьютер не включается",
+        "экран черный",
+        "экран чёрный"
+      ],
+      "answer_uz": "🔍 Muammo: Kompyuter yonmayapti yoki ekran qora.\n\n✅ Yechim:\n1. Rozetka yoki UPS chirog'i yonayotganini tekshiring.\n2. Monitor quvvat kabeli va HDMI/VGA kabeli mahkam ulanganini tekshiring.\n3. Yana yonmasa — quvvat tugmasini uzoq bosib majburan o'chirmang; tizim administratoriga murojaat qiling.",
+      "answer_ru": "🔍 Проблема: компьютер не включается или экран чёрный.\n\n✅ Решение:\n1. Проверьте, горит ли индикатор розетки или UPS.\n2. Проверьте, плотно ли подключены кабель питания монитора и кабель HDMI/VGA.\n3. Если не включается — не выключайте его долгим нажатием кнопки питания; обратитесь к системному администратору."
+    },
+    {
+      "id": "bsod",
+      "match": [
+        "ko'k ekran",
+        "kok ekran",
+        "ko‘k ekran",
+        "синий экран",
+        "bsod"
+      ],
+      "answer_uz": "🔍 Muammo: Ko'k ekran (Windows xatosi) chiqdi.\n\n✅ Yechim:\n1. Kompyuterni qayta yoqing.\n2. Yana chiqsa, ekrandagi xato kodini rasmga olib yuboring va tizim administratoriga murojaat qiling.",
+      "answer_ru": "🔍 Проблема: появился синий экран (ошибка Windows).\n\n✅ Решение:\n1. Перезагрузите компьютер.\n2. Если снова появится — сфотографируйте код ошибки на экране и обратитесь к системному администратору."
+    }
+  ]
+}

@@ -4,6 +4,8 @@ import type {
   Me,
   Message,
   StatsOverview,
+  AiStatusResponse,
+  GeminiLimitsResponse,
   Ticket,
   TicketDetail,
   TokenResponse,
@@ -160,6 +162,8 @@ export const api = {
       body: JSON.stringify({ text }),
     }),
   stats: () => request<StatsOverview>("/stats/overview"),
+  aiStatus: () => request<AiStatusResponse>("/stats/ai-status"),
+  geminiLimits: () => request<GeminiLimitsResponse>("/stats/gemini-limits"),
   broadcast: (text: string) =>
     request<{ total: number; sent: number; failed: number }>("/conversations/broadcast", {
       method: "POST",

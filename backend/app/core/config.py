@@ -28,7 +28,7 @@ class Settings(BaseSettings):
     jwt_algorithm: str = "HS256"
 
     bootstrap_admin_email: str = "adminitsupport"
-    bootstrap_admin_password: str = "040507vaksinamed"
+    bootstrap_admin_password: str = "change-me-dev-password"
     bootstrap_admin_name: str = "IT Support Admin"
 
     rate_limit_auth_per_minute: int = 20
@@ -46,6 +46,22 @@ class Settings(BaseSettings):
     groq_model: str = "qwen/qwen3.8-27b"
     groq_vision_model: str = "qwen/qwen3.8-27b"
     groq_stt_model: str = "whisper-large-v3"
+
+    # Rasm tahlili provayderi: "groq" (standart) yoki "gemini" (kalit bo'lsa; xato bo'lsa Groq ga qaytadi)
+    vision_provider: str = "groq"
+    gemini_api_key: str = ""
+    gemini_vision_model: str = "gemini-3.5-flash-lite"
+    gemini_text_model: str = "gemini-3.5-flash-lite"
+
+    cloudflare_api_token: str = ""
+    cloudflare_account_id: str = ""
+    cloudflare_text_model: str = "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
+    # Cloudflare bepul reja: kuniga 10 000 neyron (00:00 UTC da yangilanadi)
+    cloudflare_daily_neuron_limit: int = 10_000
+
+    # Gemini kunlik so'rov limiti (RPD). Google token limitini e'lon qilmaydi —
+    # aniq raqamni Google AI Studio → Rate limit sahifasidan oling va .env ga yozing. 0 = noma'lum.
+    gemini_daily_request_limit: int = 0
 
     # IT eskalatsiya telefonlari (vergul bilan). Faqat og'ir holatda ko'rsatiladi.
     escalation_phones: str = "+998971112233,+998901234567"

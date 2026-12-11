@@ -2,13 +2,12 @@ from __future__ import annotations
 
 import asyncio
 import base64
-import io
 import logging
+import re
 import time
 from typing import Any
 
 import httpx
-from PIL import Image
 
 from app.ai.providers.base import (
     SpeechToText,
@@ -18,15 +17,22 @@ from app.ai.providers.base import (
     VisionAnalyzer,
     VisionResult,
 )
+from app.ai.providers.image_prep import (
+    VISION_MAX_SIDE,  # noqa: F401  (eski import manzili uchun qoldirilgan)
+    collapse_repeats,
+    error_lines,
+    is_unclear,
+    prepare_image,
+)
 from app.core.config import get_settings
 
 logger = logging.getLogger(__name__)
 
-# Fallback text models on Groq (each model has an independent TPM bucket)
+# Fallback text models on Groq (each model has an independent TPM bucket).
+# Faqat hozir shu API kalit uchun faol modellar (GET /openai/v1/models). Eski nomlar 404 qaytargan.
 _TEXT_FALLBACK_MODELS: tuple[str, ...] = (
-    "llama-3.3-70b-versatile",
-    "qwen/qwen3-32b",
-    "llama-3.1-8b-instant",
+    "openai/gpt-oss-20b",
+    "qwen/qwen3.8-27b",
 )
 
 # Whisper domain prompt so Uzbek & Russian pharmacy IT terms transcribe accurately
@@ -156,9 +162,23 @@ class GroqTextGenerator(TextGenerator):
         raise GroqError(last_error or "Barcha Groq modellari vaqtincha band")
 
 
-# Vision uchun rasm eng uzun tomoni. 768 da F-Kassa dialog matni o'qilmay qolardi
-# (720x1280 foto 432x768 ga tushib ketardi). Kichik skrinshotlar shu o'lchamgacha kattalashtiriladi.
-VISION_MAX_SIDE = 1280
+_TRY_AGAIN_RE = re.compile(r"try again in\s*([\d.]+)\s*(ms|s)\b", re.IGNORECASE)
+
+
+def _rate_limit_delay(response: httpx.Response) -> float:
+    """429 (TPM limit) javobidan qayta urinish oralig'ini aniqlaydi (2–25 soniya)."""
+    seconds = 5.0
+    retry_after = response.headers.get("retry-after")
+    match = _TRY_AGAIN_RE.search(response.text or "")
+    try:
+        if match:
+            value = float(match.group(1))
+            seconds = value / 1000.0 if match.group(2).lower() == "ms" else value
+        elif retry_after:
+            seconds = float(retry_after)
+    except ValueError:
+        pass
+    return min(max(seconds + 0.5, 2.0), 25.0)
 
 
 class GroqVisionAnalyzer(VisionAnalyzer):
@@ -178,21 +198,7 @@ class GroqVisionAnalyzer(VisionAnalyzer):
         if not self.api_key:
             raise GroqError("GROQ_API_KEY yo'q")
 
-        try:
-            with Image.open(io.BytesIO(image_bytes)) as img:
-                img = img.convert("RGB")
-                scale = VISION_MAX_SIDE / max(img.size)
-                if abs(scale - 1.0) > 0.02:
-                    img = img.resize(
-                        (round(img.width * scale), round(img.height * scale)),
-                        Image.Resampling.LANCZOS,
-                    )
-                buf = io.BytesIO()
-                img.save(buf, format="JPEG", quality=90, optimize=True)
-                image_bytes = buf.getvalue()
-                mime_type = "image/jpeg"
-        except Exception:
-            pass
+        image_bytes, mime_type = prepare_image(image_bytes, mime_type)
 
         b64 = base64.b64encode(image_bytes).decode("ascii")
         data_url = f"data:{mime_type};base64,{b64}"
@@ -223,7 +229,7 @@ class GroqVisionAnalyzer(VisionAnalyzer):
                     json=payload,
                 )
                 if response.status_code == 429 and attempt < 2:
-                    await asyncio.sleep(4)
+                    await asyncio.sleep(_rate_limit_delay(response))
                     continue
                 break
         latency_ms = int((time.perf_counter() - started) * 1000)
@@ -237,24 +243,18 @@ class GroqVisionAnalyzer(VisionAnalyzer):
         text = (msg.get("content") or "").strip()
         if not text:
             text = (msg.get("reasoning") or "").strip()
-        unclear = any(
-            marker in text.lower()
-            for marker in ("aniq emas", "ko'rinmayapti", "unclear", "cannot read", "o'qib bo'lmadi")
-        )
+        # Model ba'zan bir belgini (masalan raqamni) cheksiz takrorlab qoladi — uni qisqartiramiz
+        text = collapse_repeats(text)
         usage = data.get("usage") or {}
-        error_lines = [
-            line.strip("-• ").strip()
-            for line in text.splitlines()
-            if "error" in line.lower() or "xato" in line.lower() or "ошиб" in line.lower()
-        ]
         return VisionResult(
             description=text,
-            error_texts=error_lines[:10],
-            unclear=unclear,
+            error_texts=error_lines(text),
+            unclear=is_unclear(text),
             model=self.model,
             input_tokens=int(usage.get("prompt_tokens") or 0),
             output_tokens=int(usage.get("completion_tokens") or 0),
             latency_ms=latency_ms,
+            provider="groq",
         )
 
 

@@ -176,7 +176,7 @@ def test_match_fiscal_only_on_fiscalization_text():
     )
     assert m is not None
     assert m.guide.id == "fiscal_modul_mcr"
-    assert len(m.image_paths) >= 3
+    assert len(m.image_paths) == 1
 
 
 def test_match_printer_chek():

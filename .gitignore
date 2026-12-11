@@ -39,3 +39,6 @@ storage/
 # Docker volumes
 postgres_data/
 redis_data/
+
+# Generated guide card cache (regenerated on demand)
+backend/app/assets/guides/_cards/

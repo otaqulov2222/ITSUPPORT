@@ -503,7 +503,7 @@ def classify_problem(blob: str) -> str | None:
         return "terminal"
     if any(x in t for x in ("wifi", "wi-fi", "internet", "интернет", "router", "tarmoq yo'q", "нет сети")):
         return "network"
-    if any(x in t for x in ("login", "parol", "парол", "caps", "kirish", "неверн", "noto'g'ri parol")):
+    if any(x in t for x in ("login", "parol", "парол", "caps", "неверн", "noto'g'ri parol")):
         return "login"
     if any(x in t for x in ("skaner", "сканер", "barcode", "shtrix", "штрих")):
         return "scanner"
@@ -516,6 +516,14 @@ def classify_problem(blob: str) -> str | None:
     if any(x in t for x in ("d_noaniq", "tur_d", "aniqlanmadi", "o'qib bo'lmadi", "noaniq")):
         return "unclear"
     return None
+
+
+# Juda umumiy kalit so'zlar: ular o'zi bilan guide tanlamasligi kerak
+# (masalan «ishlamayapti» klaviatura, «to'lovi» qarz savoliga terminal guide'ni chaqirib qo'yardi)
+_GENERIC_GUIDE_KEYWORDS: frozenset[str] = frozenset({
+    "fom", "ishlamay", "ochilmay", "to'lov", "оплат", "qotib", "завис", "yopiladi",
+    "already", "terminal", "терминал", "s/n", "seriya", "серия",
+})
 
 
 def match_guide(
@@ -558,7 +566,12 @@ def match_guide(
     for g in GUIDES:
         if g.id == "fiscal_modul_mcr":
             continue  # faqat classify orqali
-        hits = sum(1 for kw in g.keywords if kw.lower() in t)
+        # Umumiy so'zlar («ishlamayapti», «to'lovi») boshqa muammoni ham ushlab qolmasin
+        hits = sum(
+            1
+            for kw in g.keywords
+            if kw.lower() in t and kw.lower() not in _GENERIC_GUIDE_KEYWORDS
+        )
         if hits <= 0:
             continue
         score = hits * 10 + int(g.priority or 0)
@@ -571,19 +584,31 @@ def match_guide(
 
 
 def _pack_guide(guide: VisualGuide, lang: str) -> MatchedGuide:
+    from app.ai.guide_card import render_guide_card
+
+    title = guide.title_ru if lang == "ru" else guide.title_uz
+    step_texts = [
+        (step.caption_ru if lang == "ru" else step.caption_uz)
+        for step in guide.steps
+    ]
     paths: list[Path] = []
     captions: list[str] = []
-    for step in guide.steps:
-        p = GUIDES_DIR / step.image
-        if p.is_file():
-            paths.append(p)
-            captions.append(step.caption_ru if lang == "ru" else step.caption_uz)
+    if step_texts:
+        card_path = render_guide_card(
+            guide_id=guide.id,
+            title=title,
+            steps=step_texts,
+            lang=lang,
+            out_dir=GUIDES_DIR,
+        )
+        paths.append(card_path)
+        captions.append(title)
     return MatchedGuide(
         guide=guide,
         image_paths=paths,
         captions=captions,
         youtube_url=guide.youtube_ru if lang == "ru" else guide.youtube_uz,
-        title=guide.title_ru if lang == "ru" else guide.title_uz,
+        title=title,
     )
 
 

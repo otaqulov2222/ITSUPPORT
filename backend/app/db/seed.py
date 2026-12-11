@@ -109,9 +109,8 @@ async def seed_reference_data(db: AsyncSession) -> None:
             )
         )
     else:
-        # Parol/loginni .env dagi bootstrap bilan sinxronlash
+        # Mavjud adminning parolini qayta yozmaymiz (UI da o'zgartirilgan bo'lishi mumkin)
         admin.email = login
-        admin.password_hash = hash_password(settings.bootstrap_admin_password)
         admin.full_name = settings.bootstrap_admin_name
         admin.is_active = True
         await db.flush()

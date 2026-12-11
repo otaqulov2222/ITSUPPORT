@@ -18,6 +18,11 @@ const nav = [
     label: "Murojaatlar",
     icon: "M4 7a2 2 0 012-2h12a2 2 0 012 2v3a2 2 0 000 4v3a2 2 0 01-2 2H6a2 2 0 01-2-2v-3a2 2 0 000-4V7z",
   },
+  {
+    href: "/ai-status",
+    label: "AI va Bot",
+    icon: "M12 2v3m-6 5h12a2 2 0 012 2v6a2 2 0 01-2 2H6a2 2 0 01-2-2v-6a2 2 0 012-2zm3 5h.01M15 15h.01",
+  },
 ];
 
 function Icon({ d }: { d: string }) {

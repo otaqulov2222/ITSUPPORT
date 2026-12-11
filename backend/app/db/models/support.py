@@ -24,7 +24,7 @@ from app.db.models.mixins import TimestampMixin, UUIDPrimaryKeyMixin
 
 if TYPE_CHECKING:
     from app.db.models.org import Branch
-    from app.db.models.people import Employee, User
+    from app.db.models.people import Employee
 
 JsonType = JSON().with_variant(SQLITE_JSON(), "sqlite")
 

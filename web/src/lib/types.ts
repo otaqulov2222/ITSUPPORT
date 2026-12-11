@@ -137,3 +137,91 @@ export interface StatsOverview {
   hourly: HourPoint[];
   top_branches: BranchStat[];
 }
+
+export interface AiProviderStatus {
+  id: string;
+  name: string;
+  role: string;
+  configured: boolean;
+  status: "active" | "rate_limited" | "standby" | "error";
+  standby_note: string | null;
+  models: string[];
+  today_requests: number;
+  today_errors: number;
+  today_tokens: number;
+  today_input_tokens: number;
+  today_output_tokens: number;
+  total_tokens: number;
+  avg_latency_ms: number;
+  last_ok_at: string | null;
+  last_error_at: string | null;
+  last_error: string | null;
+  // Real limit ma'lumotlari
+  limit_kind: "tokens" | "neurons" | "requests" | "none";
+  limit_scope: string;
+  daily_limit: number; // 0 = noma'lum
+  limit_source: string;
+  limit_note: string | null;
+  usage_today: number;
+  usage_unit: string;
+  remaining_est: number | null;
+  est_remaining_requests: number | null;
+}
+
+export interface AiIncident {
+  id: string;
+  created_at: string;
+  provider: string;
+  model: string;
+  capability: string;
+  reason: string;
+  raw_error: string;
+}
+
+export interface GeminiLimitDay {
+  date: string;
+  requests: number;
+  peak_rpm: number;
+  peak_tpm: number;
+}
+
+export interface GeminiLimitModel {
+  model: string;
+  label: string;
+  category: string;
+  rpm_limit: number;
+  tpm_limit: number;
+  rpd_limit: number;
+  rpm_peak: number;
+  tpm_peak: number;
+  rpd_peak: number;
+  requests_window: number;
+  input_tokens_window: number;
+  used_by_bot: boolean;
+  daily: GeminiLimitDay[];
+}
+
+export interface GeminiLimitsResponse {
+  window_days: number;
+  window_start: string;
+  window_end: string;
+  timezone: string;
+  now_pt?: string;
+  models: GeminiLimitModel[];
+  note: string;
+}
+
+export interface AiStatusResponse {
+  bot: {
+    status: "active" | "degraded" | "idle";
+    last_activity_at: string | null;
+    total_requests_today: number;
+    error_count_today: number;
+    active_ai_count: number;
+    configured_ai_count: number;
+    playbook_rules_count: number;
+  };
+  providers: AiProviderStatus[];
+  incidents: AiIncident[];
+}
+

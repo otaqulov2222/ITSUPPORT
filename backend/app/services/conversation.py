@@ -97,19 +97,23 @@ async def start_phone_registration(
     db: AsyncSession,
     account: TelegramAccount,
     phone: str,
+    *,
+    via_contact: bool = False,
 ) -> tuple[str, Employee | None]:
     """
     Returns (state, employee_if_already_known).
-    If phone known → VERIFIED. Else → AWAITING_NAME (self-registration).
+    Faqat Telegram kontakt tugmasi orqali tasdiqlangan (via_contact=True) raqam
+    mavjud xodim profiliga avtomatik ulanadi; qo'lda yozilgan raqam esa AWAITING_NAME ga o'tadi.
     """
     normalized = normalize_phone(phone)
     account.phone = normalized
-    account.phone_verified_at = datetime.now(UTC)
 
-    employee = await find_employee_by_phone(db, normalized)
-    if employee:
-        await _attach_employee(db, account, employee, normalized)
-        return "VERIFIED", employee
+    if via_contact:
+        account.phone_verified_at = datetime.now(UTC)
+        employee = await find_employee_by_phone(db, normalized)
+        if employee:
+            await _attach_employee(db, account, employee, normalized)
+            return "VERIFIED", employee
 
     account.registration_state = "AWAITING_NAME"
     account.employee_id = None

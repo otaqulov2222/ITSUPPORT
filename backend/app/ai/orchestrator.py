@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from uuid import UUID, uuid4
@@ -8,22 +9,21 @@ from uuid import UUID, uuid4
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.ai.diagnosis import Diagnosis, diagnose_problem
+from app.ai.diagnosis import Diagnosis
+from app.ai import playbook
 from app.ai.prompts import (
-    ANSWER_WITH_DIAGNOSIS,
+    VISION_CODE_BLOCK,
     VISION_PROMPT,
     VISION_VERBATIM_RULE,
     build_system_prompt,
     detect_reply_language,
 )
 from app.ai.providers.factory import get_stt, get_text_generator, get_vision_analyzer
-from app.ai.providers.groq_provider import GroqError
 from app.ai.rag import format_kb_context, retrieve_articles
 from app.ai.safety import apply_safety_filter
 from app.ai.visual_guides import (
     append_youtube,
     classify_problem,
-    is_print_queue_issue,
     match_guide,
     sanitize_plain_language,
 )
@@ -77,6 +77,91 @@ def _detect_confidence(text: str) -> str:
     if "LIKELY" in upper or "EHTIMOL" in upper or "ВЕРОЯТН" in upper:
         return "LIKELY"
     return "LIKELY"
+
+
+_SMALLTALK_GREET = {
+    "salom", "salam", "assalom", "assalomu", "alaykum", "assalomualaykum", "hello", "hi", "hey",
+    "privet", "привет", "здравствуйте", "здравствуй", "салом", "ассалом", "ассалому", "алейкум",
+}
+_SMALLTALK_HOW = {
+    "qalaysan", "qalisan", "qalesan", "qalaysiz", "yaxshimisan", "yaxshimisiz", "yaxshimi", "qandaysan",
+    "qandaysiz", "qalay", "ahvol", "ahvoling", "ahvolingiz", "ishlar", "ishlaringiz", "как", "дела", "ты",
+    "вы", "ваши", "how", "are", "you",
+}
+_SMALLTALK_THANKS = {"rahmat", "raxmat", "rahmatli", "mersi", "spasibo", "спасибо", "thanks", "рахмат"}
+_SMALLTALK_ACK = {
+    "ajoyib", "zo'r", "zor", "super", "boldi", "bo'ldi", "yaxshi", "xo'p", "xop", "ok", "mayli",
+    "tushunarli", "tushundim", "tushunib", "ladno", "ладно", "отлично", "хорошо", "понятно", "супер", "ок",
+}
+_SMALLTALK_FAREWELL = {"xayr", "hayr", "ko'rishguncha", "korishguncha", "xayrli", "пока", "свидания"}
+_SMALLTALK_CLOSING = {"bo'lsa", "bolsa", "bo’lsa", "etaman", "bemalol", "yozing", "yozaman", "aytaman", "murojaat"}
+_SMALLTALK_FILLER = {
+    "men", "sizga", "senga", "va", "ham", "bu", "siz", "sen", "sizni", "seni", "bor", "bormi",
+    "muammo", "endi", "yana", "hozir", "sizda", "bo'ladi",
+}
+# Texnik so'z belgilari: bular bo'lsa — bu muammo, suhbat emas (LLM ga yuboriladi)
+_SMALLTALK_PROBLEM_STEMS = (
+    "ishlam", "ochil", "xato", "chiqm", "printer", "принтер", "chek", "чек", "fom", "f-kassa", "kassa", "касс",
+    "terminal", "humo", "skaner", "scanner", "сканер", "wifi", "wi-fi", "internet", "интернет", "kamera", "камер",
+    "smena", "смена", "qarz", "долг", "parol", "парол", "login", "kirolm", "kirmay", "error", "ошиб", "qotib",
+    "qotdi", "zavis", "завис", "sekin", "медлен", "тормоз", "ulan", "ekran", "экран", "klaviatura", "клавиат",
+    "sichqon", "fiskal", "фиск", "dastur", "kompyuter", "komp", "компью", "не работ", "не открыв", "не включ",
+    "tugma", "yoqil", "o'chib", "fleshka", "флешк", "set yo", "net yo",
+)
+
+
+def _smalltalk_reply(user_text: str, lang: str) -> str | None:
+    """Salom / hol so'rash / rahmat kabi qisqa suhbatga LLM ga bormasdan aniq javob.
+
+    Texnik so'z bo'lsa None qaytaradi (muammo sifatida LLM ga yuboriladi).
+    """
+    tokens = re.findall(r"[\w'ʻʼ‘’`’-]+", (user_text or "").lower().replace("!", " ").replace("?", " "))
+    if not tokens or len(tokens) > 8:
+        return None
+    low = (user_text or "").lower()
+    if any(stem in low for stem in _SMALLTALK_PROBLEM_STEMS):
+        return None  # texnik so'z bor — muammo, LLM ga
+    token_set = set(tokens)
+    allowed = (
+        _SMALLTALK_GREET | _SMALLTALK_HOW | _SMALLTALK_THANKS | _SMALLTALK_ACK
+        | _SMALLTALK_FAREWELL | _SMALLTALK_CLOSING | _SMALLTALK_FILLER
+    )
+    if not token_set <= allowed:
+        return None  # boshqa so'z bor — bu savol yoki fikr, LLM ga
+
+    has_greet = bool(token_set & _SMALLTALK_GREET)
+    has_how = bool(token_set & _SMALLTALK_HOW)
+    has_thanks = bool(token_set & _SMALLTALK_THANKS)
+    has_ack = bool(token_set & _SMALLTALK_ACK)
+    has_farewell = bool(token_set & _SMALLTALK_FAREWELL)
+    has_closing = bool(token_set & _SMALLTALK_CLOSING) or "muammo" in token_set
+    if not (has_greet or has_how or has_thanks or has_ack or has_farewell):
+        return None  # faqat «muammo bor» kabi — LLM aniqlasin
+
+    # Javob foydalanuvchi aytganiga mos: salomlashmasa, javobda «Salom» bo'lmaydi
+    if lang == "ru":
+        if has_farewell:
+            return "До свидания! Если понадобится помощь — пишите."
+        if has_how:
+            head = "Здравствуйте! " if has_greet else ""
+            return f"{head}Спасибо, у меня всё хорошо. Чем могу помочь?"
+        if has_thanks:
+            return "Пожалуйста! Если возникнет проблема — пишите."
+        if has_ack:
+            return "Рад помочь! Если будут вопросы — пишите."
+        return "Здравствуйте! Чем могу помочь?"
+    if has_farewell:
+        return "Xayr! Kerak bo'lsa, bemalol yozing."
+    if has_how:
+        prefix = "Salom! " if has_greet else ""
+        return f"{prefix}Yaxshiman, rahmat! Sizga qanday yordam bera olaman?"
+    if has_thanks:
+        if has_closing:
+            return "Arzimaydi! Muammo bo'lsa, bemalol yozing."
+        return "Arzimaydi! Yana savol bo'lsa yozing."
+    if has_ack:
+        return "Xursandman! Yana savol bo'lsa yozing."
+    return "Salom! Qanday yordam bera olaman?"
 
 
 def _is_meta_capability_question(user_text: str) -> bool:
@@ -258,6 +343,52 @@ def _unclear_reply(lang: str) -> str:
     )
 
 
+# Vision modeli rasmdagi xato turini «KOD: ...» bilan belgilaydi. Kodlar va ularning
+# matnlari app/ai/playbook.json dan olinadi (tasdiqlangan muammo -> javob bazasi).
+_CODE_CUES: dict[str, str] = playbook.code_cues()
+
+_CODE_LINE_RE = re.compile(r"^[ \t]*KOD:[ \t]*([A-Za-z_0-9]+)[ \t]*$", re.IGNORECASE | re.MULTILINE)
+
+
+def _extract_code(text: str) -> tuple[str | None, str]:
+    """Vision javobidan «KOD: ...» qatorini ajratadi va uni matndan olib tashlaydi."""
+    raw = text or ""
+    m = _CODE_LINE_RE.search(raw)
+    code = m.group(1).upper() if m else None
+    clean = _CODE_LINE_RE.sub("", raw).strip()
+    return code, clean
+
+
+def _resolve_vision_rule(text: str, code: str | None, lang: str) -> tuple[str | None, str]:
+    """Tasdiqlangan yechimni topadi.
+
+    Avval o'qilgan matn bo'yicha qoida tekshiriladi (ekrandagi aniq matn ustun).
+    Matn mos kelmasa, model bergan KOD bo'yicha tasdiqlangan qoida ishlatiladi.
+    Qaytaradi: (yechim matni yoki None, ko'rsatiladigan o'qilgan qator).
+    """
+    entry = playbook.find_entry(_read_part(text))
+    if entry:
+        return entry.answer(lang), _read_text_block(text)
+    entry = playbook.find_by_code(code)
+    if entry:
+        return entry.answer(lang), f"🧾 Aniqlangan xato: «{entry.cue}»"
+    return None, ""
+
+
+def _read_part(text: str) -> str:
+    """Vision javobining o'qilgan qismi (🔍 va ✅ bo'limlaridan oldingi).
+
+    Kalit so'z moslashi faqat ekrandan o'qilgan matn bo'yicha bo'lishi uchun —
+    modelning erkin yechim matni (masalan, «internet») tasodifan boshqa holatni tanlamasin.
+    """
+    out: list[str] = []
+    for ln in (text or "").splitlines():
+        if ln.strip().startswith(("🔍", "✅")):
+            break
+        out.append(ln)
+    return "\n".join(out)
+
+
 def _read_text_block(text: str) -> str:
     """Vision javobidagi «📋 Ekrandagi matn» blokini (keyingi qatorlar bilan) qaytaradi."""
     lines = (text or "").splitlines()
@@ -275,38 +406,14 @@ def _read_text_block(text: str) -> str:
 
 
 def _print_queue_reply(lang: str) -> str:
-    """XP-58 chop etish navbatini tozalash — aniq, tekshirilgan qadamlar."""
-    if lang == "ru":
-        return (
-            "Похоже, в очереди печати чекового принтера застряло задание, поэтому новый чек не печатается.\n\n"
-            "Очистка очереди:\n"
-            "1) Нажмите «Пуск» и откройте «Панель управления».\n"
-            "2) Нажмите «Просмотр устройств и принтеров».\n"
-            "3) Найдите в списке принтер XP-58.\n"
-            "4) Нажмите на XP-58 правой кнопкой мыши.\n"
-            "5) Выберите «Просмотр очереди печати».\n"
-            "6) В открывшемся окне нажмите меню «Принтер».\n"
-            "7) Нажмите «Очистить очередь печати» и подтвердите, если попросит.\n"
-            "8) Закройте окно очереди. В окне F-Kassa «Проблема с принтером» нажмите «OK» и повторите печать чека.\n\n"
-            "Важно: это очищает только очередь этого принтера. Компьютер и программу перезагружать не нужно.\n"
-            "Если чек всё равно не печатается — проверьте, включён ли принтер, подключён ли кабель и есть ли бумага. "
-            "Если не помогло, отправьте скриншот окна или напишите оператору."
-        )
-    return (
-        "Chek printerida chop etish navbatida qotib qolgan ish (zadacha) bo'lishi mumkin, shu sabab yangi chek chiqmayapti.\n\n"
-        "Navbatni tozalash:\n"
-        "1) «Пуск» (Boshlash) tugmasini bosib «Панель управления» (Boshqaruv paneli) ni oching.\n"
-        "2) «Просмотр устройств и принтеров» (Qurilma va printerlarni ko'rish) ni bosing.\n"
-        "3) Ro'yxatdan XP-58 printerni toping.\n"
-        "4) XP-58 ustiga sichqonchaning O'NG tugmasi bilan bosing.\n"
-        "5) «Просмотр очереди печати» (Chop etish navbatini ko'rish) ni tanlang.\n"
-        "6) Ochilgan oynaning yuqorisidagi «Принтер» menyusini bosing.\n"
-        "7) «Очистить очередь печати» (Chop etish navbatini tozalash) ni bosing. Tasdiqlash so'ralsa — «Да» (Ha) ni bosing.\n"
-        "8) Navbat bo'shagach oynani yoping. F-Kassa dagi «Проблема с принтером» oynasida «OK» ni bosing va chekni qayta chiqaring.\n\n"
-        "Muhim: bu faqat shu printerning navbatini tozalaydi. Kompyuterni qayta yoqish shart emas.\n"
-        "Chek baribir chiqmasa — printer yoqilganini, kabeli ulanganini va qog'ozi borligini tekshiring. "
-        "Yana muammo bo'lsa, oynaning ekran rasmini yuboring yoki operatorga yozing."
-    )
+    """XP-58 chop etish navbatini tozalash — tasdiqlangan javob (playbook.json)."""
+    return playbook.entry_by_id("print_queue").answer(lang)
+
+
+def _match_verified_vision_rule(text: str, lang: str) -> str | None:
+    """Matn bo'yicha tasdiqlangan javob (playbook.json). Mos kelmasa None."""
+    entry = playbook.find_entry(text)
+    return entry.answer(lang) if entry else None
 
 
 def _smena_zreport_reply(lang: str) -> str:
@@ -360,10 +467,10 @@ def _attach_guide(
     reply.text = append_youtube(reply.text, matched.youtube_url, lang)
     if reply.guide_images:
         if lang == "ru":
-            note = "\n\n📷 Ниже — пошаговые картинки. Смотрите по порядку."
+            note = "\n\n📷 Ниже — все шаги на одной картинке."
         else:
-            note = "\n\n📷 Pastda ketma-ket rasmlar bor. Tartib bilan qarang."
-        if "Pastda ketma-ket" not in reply.text and "пошаговые картинки" not in reply.text:
+            note = "\n\n📷 Pastda barcha qadamlar bitta rasmda jamlangan."
+        if "bitta rasmda" not in reply.text and "одной картинке" not in reply.text:
             reply.text = reply.text.rstrip() + note
     return reply
 
@@ -482,23 +589,23 @@ async def generate_support_reply(
 ) -> AIReply:
     lang = detect_reply_language(user_text)
 
-    # Printer navbati (zadacha qolib ketgan) — LLM ga bog'lanmasdan aniq, tekshirilgan qadamlar
-    if is_print_queue_issue(user_text):
-        return AIReply(
-            text=_ensure_contact_footer(_print_queue_reply(lang), lang),
-            confidence="VERIFIED",
-            model="print-queue-direct",
-            used_kb=True,
-            ask_screenshot=False,
-        )
+    # Tasdiqlangan aniq xato qoidalari (matn bilan yozilganda ham LLM ga qoldirmasdan 100% aniq javob)
+    if not image_bytes:
+        direct_rule = _match_verified_vision_rule(user_text, lang)
+        if direct_rule:
+            return AIReply(
+                text=_ensure_contact_footer(direct_rule, lang),
+                confidence="VERIFIED",
+                model="verified-rule-direct",
+                used_kb=True,
+                ask_screenshot=False,
+            )
 
     # KB ni joriy savol + keyinroq tashxis bo'yicha olamiz
     articles = await retrieve_articles(db, user_text, limit=3)
     kb = format_kb_context(articles)
     history = await _history(db, conversation_id)
-    ask_shot = _should_ask_screenshot(user_text, bool(image_bytes))
 
-    vision_note = ""
     if image_bytes:
         try:
             vision = get_vision_analyzer()
@@ -511,6 +618,7 @@ async def generate_support_reply(
             # ular modelni rasmda yo'q xato nomini «topishga» undaydi.
             combined_vision_prompt = (
                 f"{VISION_VERBATIM_RULE}\n\n"
+                f"{VISION_CODE_BLOCK}\n\n"
                 f"{VISION_PROMPT}\n\n"
                 f"{lang_line}\n"
                 f"Xodim izohi: {user_text or '(izohsiz rasm)'}\n"
@@ -523,7 +631,7 @@ async def generate_support_reply(
             )
             await _log_usage(
                 db,
-                provider="groq",
+                provider=vres.provider,
                 model=vres.model,
                 capability="vision",
                 conversation_id=conversation_id,
@@ -531,13 +639,11 @@ async def generate_support_reply(
                 output_tokens=vres.output_tokens,
                 latency_ms=vres.latency_ms,
             )
-            text = (vres.description or "").strip()
-            if is_print_queue_issue(text):
-                # Skrinshotda F-Kassa «Проблема с принтером» / navbat belgisi bo'lsa
-                read_block = _read_text_block(text)
-                body = _print_queue_reply(lang)
+            code, text = _extract_code(vres.description or "")
+            matched_rule, read_block = _resolve_vision_rule(text, code, lang)
+            if matched_rule:
                 return AIReply(
-                    text=_ensure_contact_footer(f"{read_block}\n\n{body}" if read_block else body, lang),
+                    text=_ensure_contact_footer(f"{read_block}\n\n{matched_rule}" if read_block else matched_rule, lang),
                     confidence="VERIFIED",
                     model=vres.model,
                     used_kb=True,
@@ -558,12 +664,15 @@ async def generate_support_reply(
                 used_kb=bool(articles),
                 ask_screenshot=False,
             )
-            return reply
+            # Rasm tahlilidan faqat ekrandan o'qilgan matnni beramiz (AI yechim matnini emas!)
+            read_only = _read_text_block(text)
+            return _attach_guide(reply, user_text, lang, extra_context=read_only)
         except Exception as exc:
             logger.exception("Vision failed")
+            from app.core.config import get_settings
             await _log_usage(
                 db,
-                provider="groq",
+                provider=get_settings().vision_provider,
                 model="vision",
                 capability="vision",
                 conversation_id=conversation_id,
@@ -585,6 +694,17 @@ async def generate_support_reply(
 
     # === MATNLI MUROJAAT: 1 ta tezkor LLM chaqiruvi ===
     user_block = user_text.strip() or "(matn yo'q)"
+
+    # Salom / «qalaysan» / rahmat — LLM ga bormasdan, footersiz qisqa javob
+    smalltalk = _smalltalk_reply(user_block, lang)
+    if smalltalk is not None:
+        return AIReply(
+            text=smalltalk,
+            confidence="VERIFIED",
+            model="smalltalk-direct",
+            used_kb=False,
+            ask_screenshot=False,
+        )
 
     # Bot imkoniyatlari haqidagi oddiy savollarga darhol aniq javob (LLM token sarflamasdan)
     if _is_meta_capability_question(user_block):
@@ -652,7 +772,7 @@ async def generate_support_reply(
         )
         await _log_usage(
             db,
-            provider="groq",
+            provider=result.provider,
             model=result.model,
             capability="text",
             conversation_id=conversation_id,
@@ -671,12 +791,14 @@ async def generate_support_reply(
             used_kb=bool(articles) and not is_casual,
             ask_screenshot=False,
         )
-        return reply
-    except GroqError as exc:
-        logger.error("Groq failed: %s", exc)
+        # Muammo turiga mos rasmli qo'llanma (faqat xodimning oxirgi matnidan)
+        return _attach_guide(reply, user_block, lang)
+    except Exception as exc:
+        logger.error("Text AI failed: %s", exc)
+        from app.core.config import get_settings
         await _log_usage(
             db,
-            provider="groq",
+            provider=get_settings().ai_provider,
             model="text",
             capability="text",
             conversation_id=conversation_id,

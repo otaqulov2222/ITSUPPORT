@@ -289,8 +289,8 @@ async def handle_contact(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     if not update.message or not update.message.contact or not update.effective_user:
         return
     contact = update.message.contact
-    if contact.user_id and contact.user_id != update.effective_user.id:
-        await update.message.reply_text("Faqat o'z telefon raqamingizni ulashing.")
+    if not contact.user_id or contact.user_id != update.effective_user.id:
+        await update.message.reply_text("Faqat o'z telefon raqamingizni tugma orqali ulashing.")
         return
 
     async with SessionLocal() as db:
@@ -307,7 +307,7 @@ async def handle_contact(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         try:
             force_rereg = account.pending_full_name == "__RESET__"
             state, employee = await conversation_service.start_phone_registration(
-                db, account, contact.phone_number
+                db, account, contact.phone_number, via_contact=True
             )
             if force_rereg:
                 account.registration_state = "AWAITING_NAME"
@@ -777,6 +777,17 @@ async def handle_document(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
 
 
 async def handle_voice(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Ovozli xabarlar hozircha o'chirilgan — token tejash uchun faqat matn va rasm qabul qilinadi."""
+    if not update.message or not update.message.voice or not update.effective_user:
+        return
+    await update.message.reply_text(
+        "Hozircha ovozli xabarlar qabul qilinmaydi.\n"
+        "Iltimos, muammoni matn ko'rinishida yozib yuboring yoki ekran rasmini (skrinshot) jo'nating."
+    )
+    return
+
+
+async def _handle_voice_disabled_legacy(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not update.message or not update.message.voice or not update.effective_user:
         return
     voice = update.message.voice
